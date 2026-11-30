@@ -5,12 +5,15 @@ import core from '../calcetto-core.js';
 
 const {
   PT, matchPoints, matchScore, matchMvp, seasonList, calculateStandings, sortStandings,
-  cumulativePoints, playerMatchLog, calcPlayerProfile, calcTeammateStandings, calcPlayFrequency,
-  appearanceCounts, impactRatings, solveLinearSystem, ratingFromImpact, teammatePairFreq, combinations,
-  balancedSplits, pickProposals, teamsShareText,
+  cumulativePoints, currentStreak, seasonHighlights, playerMatchLog, calcPlayerProfile, calcTeammateStandings, calcPlayFrequency,
+  appearanceCounts, impactRatings, solveLinearSystem, ratingFromImpact, sameTeamChance, pairHistory, combinations,
+  balancedSplits, pickProposals, proposalPairNotes, teamsShareText,
   scoreFromActions, reconcileActions, buildMatchStats, isMatchEditable, draftFromMatch,
   playerNameError, localDateString, isValidDateString,
 } = core;
+
+// Dati reali del repo, per i test sugli invarianti.
+const real = JSON.parse(readFileSync(new URL('../calcetto_data.json', import.meta.url), 'utf-8'));
 
 // ─── Fixture ──────────────────────────────────────────────────────────────────
 const players = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, name: id.toUpperCase() }));
@@ -119,6 +122,81 @@ test('cumulativePoints: arrotonda la somma, non i singoli addendi', () => {
 test('cumulativePoints: chi salta una partita resta fermo', () => {
   const sorted = [m3, m1, m2];
   assert.deepEqual(cumulativePoints(sorted, 'e'), [85, 85, 85].map(() => Math.round(matchPoints(m3.stats.e))));
+});
+
+// ─── Storico ──────────────────────────────────────────────────────────────────
+test('currentStreak: serie in corso dalla partita più recente', () => {
+  assert.equal(currentStreak(['W', 'W', 'L', 'W']), 2);
+  assert.equal(currentStreak(['L', 'L', 'L']), -3);
+  assert.equal(currentStreak(['D', 'W', 'W']), 0);
+  assert.equal(currentStreak(['W', 'D', 'W']), 1);
+  assert.equal(currentStreak([]), 0);
+});
+
+// Stagione di 10 partite: soglia 20% = 2 presenze.
+//   fisso: gioca sempre, segna 1 gol a partita, perde le ultime 3
+//   ospite: una sola presenza (sotto soglia) con 9 gol e una vittoria
+//   raro: due presenze (esattamente in soglia), le ultime due, entrambe vinte
+function highlightSeason() {
+  const ms = [];
+  for (let i = 1; i <= 10; i++) {
+    const lost = i >= 8;
+    const stats = {
+      fisso: stat('A', lost ? 'L' : 'W', 1, { goals: 1, conceded: 1 }),
+      muro:  stat('B', lost ? 'W' : 'L', 1, { conceded: i === 1 ? 1 : 0 }),
+    };
+    if (i === 5) stats.ospite = stat('A', 'W', 2, { goals: 9, assists: 5 });
+    if (i >= 9) stats.raro = stat('B', 'W', 2, { assists: 1 });
+    ms.push({ id: 'h' + i, date: `2026-03-${String(i).padStart(2, '0')}`, season: 2026, stats });
+  }
+  return ms;
+}
+const highlightPlayers = ['fisso', 'muro', 'ospite', 'raro'].map(id => ({ id, name: id }));
+
+test('seasonHighlights: soglia del 20% arrotondata per eccesso', () => {
+  const ms = highlightSeason();
+  assert.equal(seasonHighlights(highlightPlayers, ms).minPlayed, 2);              // 20% di 10
+  assert.equal(seasonHighlights(highlightPlayers, ms.slice(0, 9)).minPlayed, 2);  // 20% di 9 = 1.8
+  assert.equal(seasonHighlights(highlightPlayers, ms.slice(0, 5)).minPlayed, 1);
+  assert.equal(seasonHighlights(highlightPlayers, ms.slice(0, 6)).minPlayed, 2);  // 20% di 6 = 1.2
+  assert.equal(seasonHighlights(highlightPlayers, []).minPlayed, 1);
+  assert.equal(seasonHighlights(highlightPlayers, ms, 50).minPlayed, 5);
+  assert.equal(seasonHighlights(real.players, real.matches.slice(0, 41)).minPlayed, 9); // 20% di 41 = 8.2
+});
+
+test('seasonHighlights: chi è sotto soglia non entra in nessuna classifica', () => {
+  const hl = seasonHighlights(highlightPlayers, highlightSeason());
+  assert.equal(hl.total, 10);
+  assert.equal(hl.eligibleCount, 3);
+  // ospite ha 9 gol in una partita, ma una sola presenza: il capocannoniere è fisso con 10
+  assert.equal(hl.byGoals[0].id, 'fisso');
+  assert.equal(hl.byGoals[0].goals, 10);
+  [hl.byGoals, hl.byAssists, hl.byKeeper, hl.hot, hl.cold].forEach(list => assert.equal(list.some(p => p.id === 'ospite'), false));
+  // raro è esattamente in soglia (2 su 10) e quindi conta
+  assert.equal(hl.byAssists[0].id, 'raro');
+});
+
+test('seasonHighlights: portiere, serie e partita con più gol', () => {
+  const hl = seasonHighlights(highlightPlayers, highlightSeason());
+  assert.deepEqual(hl.byKeeper.map(p => p.id), ['muro', 'fisso']); // 1 subito in 10 contro 10 in 10
+  assert.deepEqual(hl.hot.map(p => [p.id, p.streak]), [['muro', 3], ['raro', 2]]);
+  assert.deepEqual(hl.cold.map(p => [p.id, p.streak]), [['fisso', -3]]);
+  assert.equal(hl.wildest.match.id, 'h5');
+  assert.equal(hl.wildest.goals, 10);
+});
+
+test('seasonHighlights: abbassando la soglia a zero rientrano tutti', () => {
+  const hl = seasonHighlights(highlightPlayers, highlightSeason(), 0);
+  assert.equal(hl.eligibleCount, 4);
+  assert.equal(hl.byGoals[0].id, 'fisso'); // 10 contro i 9 dell'ospite
+  assert.equal(hl.byAssists[0].id, 'ospite');
+});
+
+test('seasonHighlights: la partita con più gol conta anche gli autogol', () => {
+  const hl = seasonHighlights(players, [m1, m2]);
+  assert.equal(hl.wildest.match.id, 'm1');
+  assert.deepEqual([hl.wildest.sA, hl.wildest.sB, hl.wildest.goals], [2, 1, 3]);
+  assert.equal(seasonHighlights(players, []).wildest, null);
 });
 
 // ─── Profili ──────────────────────────────────────────────────────────────────
@@ -230,12 +308,28 @@ test('impactRatings: a inizio stagione nuova i valori vengono dall\'anno prima',
   assert.equal(ratingFromImpact(0), 6);
 });
 
-test('teammatePairFreq: conta le coppie nella stessa squadra', () => {
-  const freq = teammatePairFreq(matches);
-  assert.equal(freq['a|b'], 1);
-  assert.equal(freq['a|c'], 1);
-  assert.equal(freq['c|d'], 1);
-  assert.equal(freq['a|d'], undefined);
+test('sameTeamChance: probabilità di finire insieme a sorte', () => {
+  assert.ok(Math.abs(sameTeamChance(5, 5) - 4 / 9) < 1e-12);
+  assert.ok(Math.abs(sameTeamChance(2, 2) - 1 / 3) < 1e-12);
+  assert.ok(Math.abs(sameTeamChance(6, 5) - 25 / 55) < 1e-12);
+  assert.equal(sameTeamChance(1, 1), 0);
+  assert.equal(sameTeamChance(1, 0), 0);
+});
+
+test('pairHistory: insieme, presenze comuni e scarto rispetto al caso', () => {
+  const pairs = pairHistory([m1, m2]); // due partite 2 contro 2: a sorte si sta insieme 1 volta su 3
+  assert.deepEqual([pairs['a|b'].together, pairs['a|b'].shared], [1, 2]);
+  assert.deepEqual([pairs['a|d'].together, pairs['a|d'].shared], [0, 2]);
+  assert.ok(Math.abs(pairs['a|b'].surplus - (1 - 2 / 3)) < 1e-12);
+  assert.ok(Math.abs(pairs['a|d'].surplus - (0 - 2 / 3)) < 1e-12);
+  assert.equal(pairs['a|e'], undefined); // mai nella stessa partita
+  assert.deepEqual(pairHistory([]), {});
+});
+
+test('pairHistory: sui dati reali i surplus di una partita si compensano', () => {
+  // In ogni partita la somma dei surplus di tutte le coppie è zero per costruzione.
+  const total = Object.values(pairHistory(real.matches)).reduce((s, p) => s + p.surplus, 0);
+  assert.ok(Math.abs(total) < 1e-6);
 });
 
 test('combinations: numero e contenuto', () => {
@@ -277,28 +371,47 @@ test('balancedSplits: numero dispari, la squadra A ha un giocatore in più', () 
   assert.deepEqual(balancedSplits(['a'], {}, {}), []);
 });
 
-test('balancedSplits: segnala le coppie già viste', () => {
-  const pool = balancedSplits(['a', 'b', 'c', 'd'], {}, { 'a|b': 3, 'c|d': 1 });
-  const seenPair = pool.find(c => c.teamA.includes('a') && c.teamA.includes('b') || c.teamB.includes('a') && c.teamB.includes('b'));
-  assert.equal(seenPair.pen, 4);
-  assert.equal(seenPair.novel, 0);
+test('balancedSplits: rebalance somma i surplus delle coppie messe insieme', () => {
+  const pairs = { 'a|b': { together: 9, shared: 10, surplus: 5 }, 'c|d': { together: 3, shared: 4, surplus: 1 }, 'a|c': { together: 0, shared: 9, surplus: -4 } };
+  const pool = balancedSplits(['a', 'b', 'c', 'd'], {}, pairs);
+  const find = (x, y) => pool.find(c => [c.teamA, c.teamB].some(t => t.includes(x) && t.includes(y)));
+  assert.equal(find('a', 'b').rebalance, 6);   // a+b e c+d: le coppie già viste troppo
+  assert.equal(find('a', 'c').rebalance, -4);  // a+c e b+d: la coppia vista troppo poco
+  assert.equal(find('a', 'd').rebalance, 0);
 });
 
-test('pickProposals: la prima è sempre la più equilibrata, le altre preferiscono coppie nuove', () => {
+test('pickProposals: tra le divisioni equilibrate vengono prima quelle che riequilibrano le coppie', () => {
   const pool = [
-    { id: 'best', novel: 0, pen: 9 }, { id: 'p2', novel: 1, pen: 5 }, { id: 'p3', novel: 4, pen: 1 }, { id: 'p4', novel: 2, pen: 3 },
+    { id: 'piu-equilibrata', cost: 1, rebalance: 3 }, { id: 'p2', cost: 2, rebalance: -5 },
+    { id: 'p3', cost: 3, rebalance: 0 }, { id: 'p4', cost: 4, rebalance: -5 },
   ];
-  const picks = pickProposals(pool, 3, () => 0.5);
-  assert.deepEqual(picks.map(c => c.id), ['best', 'p3', 'p4']);
-  assert.deepEqual(pickProposals([], 3, Math.random), []);
-  assert.equal(pickProposals(pool.slice(0, 2), 3, Math.random).length, 2);
+  assert.deepEqual(pickProposals(pool, 3, 0).map(c => c.id), ['p2', 'p4', 'p3']); // a pari riequilibrio vince il costo
+  assert.deepEqual(pool.map(c => c.id), ['piu-equilibrata', 'p2', 'p3', 'p4']);   // il pool non viene riordinato
+  assert.deepEqual(pickProposals([], 3, 0), []);
+  assert.equal(pickProposals(pool.slice(0, 2), 3, 0).length, 2);
 });
 
-test('pickProposals: a parità di novità l\'ordine dipende dal caso', () => {
-  const pool = [{ id: 'best', novel: 0, pen: 0 }, { id: 'x', novel: 1, pen: 1 }, { id: 'y', novel: 1, pen: 1 }];
-  const seq = values => { let i = 0; return () => values[i++]; };
-  assert.deepEqual(pickProposals(pool, 3, seq([0.1, 0.9])).map(c => c.id), ['best', 'x', 'y']);
-  assert.deepEqual(pickProposals(pool, 3, seq([0.9, 0.1])).map(c => c.id), ['best', 'y', 'x']);
+test('pickProposals: offset scorre la graduatoria e ricomincia dall\'inizio', () => {
+  const pool = [1, 2, 3, 4, 5].map(n => ({ id: 'p' + n, cost: n, rebalance: n }));
+  assert.deepEqual(pickProposals(pool, 3, 3).map(c => c.id), ['p4', 'p5', 'p1']);
+  assert.deepEqual(pickProposals(pool, 3, 5).map(c => c.id), ['p1', 'p2', 'p3']);
+  assert.deepEqual(pickProposals(pool, 3, undefined).map(c => c.id), ['p1', 'p2', 'p3']);
+});
+
+test('proposalPairNotes: le coppie più estreme riunite e divise', () => {
+  const pairs = {
+    'a|b': { together: 1, shared: 10, surplus: -3.4 }, // insieme di rado, ora compagni
+    'c|d': { together: 4, shared: 10, surplus: -0.4 },
+    'a|c': { together: 9, shared: 10, surplus: 4.6 },  // sempre insieme, ora avversari
+    'b|d': { together: 2, shared: 3, surplus: 0.7 },   // poche partite in comune: ignorata
+    'a|d': { together: 2, shared: 10, surplus: -2.4 }, // avversari con surplus negativo: non è una "divisione"
+  };
+  const notes = proposalPairNotes({ teamA: ['a', 'b'], teamB: ['c', 'd'] }, pairs, 2, 5);
+  assert.deepEqual(notes.reunited.map(x => x.a + x.b), ['ab', 'cd']);
+  assert.deepEqual(notes.split.map(x => x.a + x.b), ['ac']);
+  assert.deepEqual([notes.split[0].together, notes.split[0].shared], [9, 10]);
+  assert.deepEqual(proposalPairNotes({ teamA: ['a', 'b'], teamB: ['c', 'd'] }, pairs, 1, 5).reunited.map(x => x.a + x.b), ['ab']);
+  assert.deepEqual(proposalPairNotes({ teamA: ['a'], teamB: ['b'] }, {}, 2, 5), { reunited: [], split: [] });
 });
 
 test('teamsShareText: testo pronto per la chat', () => {
@@ -390,7 +503,6 @@ test('localDateString e isValidDateString', () => {
 // ─── Invarianti sui dati reali ────────────────────────────────────────────────
 // Valgono per qualunque dato prodotto dall'app: se un giorno falliscono, o i dati
 // sono stati toccati a mano o la logica di inserimento è cambiata in modo incompatibile.
-const real = JSON.parse(readFileSync(new URL('../calcetto_data.json', import.meta.url), 'utf-8'));
 
 test('dati reali: ogni partita con azioni si ricostruisce identica dal wizard', () => {
   const editable = real.matches.filter(isMatchEditable);

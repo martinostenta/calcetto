@@ -124,6 +124,66 @@ function cumulativePoints(sortedMatches, pid) {
   });
 }
 
+// ─── STORICO ──────────────────────────────────────────────────────────────────
+const HIGHLIGHT_MIN_SHARE_PCT = 20; // presenze minime, in % delle partite della stagione
+
+// Serie in corso di un giocatore: +N vittorie di fila, -N sconfitte di fila,
+// 0 se l'ultima partita è un pareggio. `resultsNewestFirst` va dalla più recente.
+function currentStreak(resultsNewestFirst) {
+  const first = resultsNewestFirst[0];
+  if (!first || first === 'D') return 0;
+  let n = 0;
+  while (n < resultsNewestFirst.length && resultsNewestFirst[n] === first) n++;
+  return first === 'W' ? n : -n;
+}
+
+// Statistiche di stagione mostrate nello Storico. Le classifiche dei giocatori
+// (gol, assist, portiere, serie) considerano solo chi ha giocato almeno
+// `minSharePct`% delle partite della stagione: altrimenti chi viene due volte
+// e vince risulta "in forma" o miglior portiere.
+//   byGoals / byAssists: dal migliore
+//   byKeeper: meno gol subiti a partita, tra chi ne ha subito almeno uno
+//   hot / cold: serie in corso di almeno 2 vittorie / 2 sconfitte
+//   wildest: la partita con più gol (autogol compresi)
+function seasonHighlights(players, seasonMatches, minSharePct) {
+  const pct = minSharePct == null ? HIGHLIGHT_MIN_SHARE_PCT : minSharePct;
+  const total = seasonMatches.length;
+  const minPlayed = Math.max(1, Math.ceil(total * pct / 100));
+  const newestFirst = seasonMatches.slice().sort(byDateAsc).reverse();
+
+  const agg = {};
+  players.forEach(p => { agg[p.id] = { id: p.id, name: p.name, goals: 0, assists: 0, conceded: 0, played: 0, results: [] }; });
+  let wildest = null;
+  newestFirst.forEach(m => {
+    Object.entries(m.stats || {}).forEach(([pid, ps]) => {
+      const a = agg[pid];
+      if (!a) return;
+      a.played++;
+      a.goals    += ps.goals || 0;
+      a.assists  += ps.assists || 0;
+      a.conceded += ps.conceded || 0;
+      a.results.push(ps.result);
+    });
+    const { sA, sB } = matchScore(m);
+    if (!wildest || sA + sB > wildest.goals) wildest = { match: m, goals: sA + sB, sA, sB };
+  });
+
+  const eligible = Object.values(agg).filter(p => p.played >= minPlayed).map(p => {
+    const { results, ...row } = p;
+    return { ...row, streak: currentStreak(results) };
+  });
+  const byName = (a, b) => a.name.localeCompare(b.name, 'it');
+  return {
+    total, minPlayed, minSharePct: pct, eligibleCount: eligible.length,
+    byGoals:   eligible.slice().sort((a, b) => b.goals - a.goals || byName(a, b)),
+    byAssists: eligible.slice().sort((a, b) => b.assists - a.assists || byName(a, b)),
+    byKeeper:  eligible.filter(p => p.conceded > 0 && p.played >= 2).sort((a, b) => a.conceded / a.played - b.conceded / b.played || byName(a, b)),
+    hot:       eligible.filter(p => p.streak >= 2).sort((a, b) => b.streak - a.streak || byName(a, b)),
+    cold:      eligible.filter(p => p.streak <= -2).sort((a, b) => a.streak - b.streak || byName(a, b)),
+    wildest,
+  };
+}
+
 // ─── PROFILI ──────────────────────────────────────────────────────────────────
 function nameLookup(players) {
   const map = {};
@@ -313,21 +373,35 @@ function ratingFromImpact(impact) { return RATING_BASE + impact; }
 
 function pairKey(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
 
-// Quante volte ogni coppia ha giocato nella STESSA squadra (tutte le stagioni).
-function teammatePairFreq(matches) {
-  const freq = {};
+// Probabilità che due presenti finiscano nella stessa squadra se le squadre
+// fossero fatte a sorte, date le dimensioni delle due squadre (5 contro 5: 44%).
+function sameTeamChance(sizeA, sizeB) {
+  const n = sizeA + sizeB;
+  return n < 2 ? 0 : (sizeA * (sizeA - 1) + sizeB * (sizeB - 1)) / (n * (n - 1));
+}
+
+// Storia di ogni coppia di giocatori (tutte le stagioni):
+//   together = partite nella stessa squadra
+//   shared   = partite in cui erano presenti entrambi
+//   surplus  = together meno quante volte sarebbero stati insieme a sorte.
+// surplus > 0: giocano insieme più del normale; < 0: meno del normale.
+function pairHistory(matches) {
+  const pairs = {};
   matches.forEach(m => {
-    const byTeam = { A: [], B: [] };
-    Object.entries(m.stats || {}).forEach(([pid, ps]) => { (byTeam[ps.team] || (byTeam[ps.team] = [])).push(pid); });
-    Object.values(byTeam).forEach(ids => {
-      for (let i = 0; i < ids.length; i++)
-        for (let j = i + 1; j < ids.length; j++) {
-          const k = pairKey(ids[i], ids[j]);
-          freq[k] = (freq[k] || 0) + 1;
-        }
-    });
+    const entries = Object.entries(m.stats || {});
+    const sizeA = entries.filter(([, ps]) => ps.team === 'A').length;
+    const chance = sameTeamChance(sizeA, entries.length - sizeA);
+    for (let i = 0; i < entries.length; i++)
+      for (let j = i + 1; j < entries.length; j++) {
+        const k = pairKey(entries[i][0], entries[j][0]);
+        const p = pairs[k] || (pairs[k] = { together: 0, shared: 0, surplus: 0 });
+        const same = entries[i][1].team === entries[j][1].team;
+        p.shared++;
+        if (same) p.together++;
+        p.surplus += (same ? 1 : 0) - chance;
+      }
   });
-  return freq;
+  return pairs;
 }
 
 // Tutte le combinazioni di k elementi da arr.
@@ -346,24 +420,25 @@ const SPLIT_POOL_MIN = 3, SPLIT_POOL_MAX = 15;
 
 // Le migliori divisioni dei presenti in due squadre, dalla più equilibrata.
 // `strength` è la mappa degli impatti (chi manca vale 0, cioè neutro).
-// Una divisione è buona se:
+// Una divisione è equilibrata se:
 //   diff   = differenza tra le somme di forza delle due squadre è piccola, e
 //   spread = le squadre si assomigliano giocatore per giocatore: il più forte
 //            dell'una contro il più forte dell'altra, il secondo contro il secondo...
 // Lo spread impedisce di "pareggiare i conti" mettendo tre forti con due deboli:
 // le somme tornerebbero, ma in campo tre forti insieme dominano.
-// Ogni candidato riporta anche quante coppie di compagni sono nuove (novel)
-// e quanto sono già state viste (pen).
-function balancedSplits(present, strength, freq) {
+// Ogni candidato riporta anche `rebalance`: la somma dei surplus (vedi pairHistory)
+// delle coppie che finirebbero insieme. Più è basso, più la divisione mette insieme
+// chi ha giocato insieme meno del normale e separa chi è stato insieme troppo spesso.
+// Minimizzarlo equivale a minimizzare gli squilibri al quadrato dopo la partita,
+// quindi le coppie più estreme pesano di più.
+function balancedSplits(present, strength, pairs) {
   const str = id => strength[id] || 0;
-  const teamNovelty = ids => {
-    let pen = 0, total = 0, novel = 0;
+  const surplus = (a, b) => { const p = pairs[pairKey(a, b)]; return p ? p.surplus : 0; };
+  const teamSurplus = ids => {
+    let sum = 0;
     for (let i = 0; i < ids.length; i++)
-      for (let j = i + 1; j < ids.length; j++) {
-        const f = freq[pairKey(ids[i], ids[j])] || 0;
-        pen += f; total++; if (f === 0) novel++;
-      }
-    return { pen, total, novel };
+      for (let j = i + 1; j < ids.length; j++) sum += surplus(ids[i], ids[j]);
+    return sum;
   };
   const byStrengthDesc = (a, b) => str(b) - str(a);
 
@@ -386,26 +461,45 @@ function balancedSplits(present, strength, freq) {
     let spread = 0;
     for (let i = 0; i < kB; i++) spread += Math.abs(str(teamA[i]) - str(teamB[i]));
     const diff = Math.abs(sA - sB);
-    const nA = teamNovelty(teamA), nB = teamNovelty(teamB);
     cands.push({ teamA, teamB, sA, sB, diff, spread, cost: diff + SPLIT_SPREAD_WEIGHT * spread,
-                 pen: nA.pen + nB.pen, novel: nA.novel + nB.novel, totalPairs: nA.total + nB.total });
+                 rebalance: teamSurplus(teamA) + teamSurplus(teamB) });
   });
   cands.sort((a, b) => a.cost - b.cost);
   const size = Math.min(cands.length, SPLIT_POOL_MAX, Math.max(SPLIT_POOL_MIN, Math.ceil(cands.length * SPLIT_POOL_SHARE)));
   return cands.slice(0, size);
 }
 
-// Sceglie fino a `count` proposte dal pool di balancedSplits (già ordinato):
-// la prima è sempre quella col costo più basso; le altre sono alternative prese tra le
-// migliori, preferendo le squadre con più coppie di compagni nuove. `random`
-// rimescola i pari merito, così "Rigenera" propone alternative diverse.
-function pickProposals(pool, count, random) {
+// Sceglie `count` proposte dal pool di balancedSplits. Tutte le divisioni del pool
+// sono equilibrate per forza: tra queste vengono prima quelle che riequilibrano
+// meglio le coppie (rebalance più basso). `offset` scorre la graduatoria, così
+// "Altre proposte" mostra le successive e alla fine ricomincia dalle prime.
+function pickProposals(pool, count, offset) {
   if (!pool.length) return [];
-  const rest = pool.slice(1)
-    .map(c => ({ c, r: random() }))
-    .sort((a, b) => b.c.novel - a.c.novel || a.c.pen - b.c.pen || a.r - b.r)
-    .map(x => x.c);
-  return [pool[0], ...rest].slice(0, count);
+  const ranked = pool.slice().sort((a, b) => a.rebalance - b.rebalance || a.cost - b.cost);
+  const n = Math.min(count, ranked.length);
+  const start = ((offset || 0) % ranked.length + ranked.length) % ranked.length;
+  return Array.from({ length: n }, (_, i) => ranked[(start + i) % ranked.length]);
+}
+
+// Le coppie che meglio spiegano una proposta, per mostrarle a chi legge:
+//   reunited = compagni che finora hanno giocato insieme meno del normale
+//   split    = avversari che finora hanno giocato insieme più del normale
+// Per ciascun gruppo le `limit` più estreme, con almeno `minShared` partite in comune.
+function proposalPairNotes(proposal, pairs, limit, minShared) {
+  const note = (a, b) => {
+    const p = pairs[pairKey(a, b)];
+    return p && p.shared >= minShared ? { a, b, together: p.together, shared: p.shared, surplus: p.surplus } : null;
+  };
+  const mates = [], rivals = [];
+  [proposal.teamA, proposal.teamB].forEach(team => {
+    for (let i = 0; i < team.length; i++)
+      for (let j = i + 1; j < team.length; j++) { const x = note(team[i], team[j]); if (x && x.surplus < 0) mates.push(x); }
+  });
+  proposal.teamA.forEach(a => proposal.teamB.forEach(b => { const x = note(a, b); if (x && x.surplus > 0) rivals.push(x); }));
+  return {
+    reunited: mates.sort((x, y) => x.surplus - y.surplus).slice(0, limit),
+    split:    rivals.sort((x, y) => y.surplus - x.surplus).slice(0, limit),
+  };
 }
 
 // Testo delle squadre da incollare in chat.
@@ -511,10 +605,10 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     PT, IMPACT_RIDGE, PREV_SEASON_WEIGHT, RATING_BASE, PLAYER_NAME_MAX, STANDING_VALUE,
     matchPoints, matchScore, matchMvp, matchesOfSeason, seasonList, byDateAsc,
-    calculateStandings, sortStandings, cumulativePoints,
+    calculateStandings, sortStandings, cumulativePoints, HIGHLIGHT_MIN_SHARE_PCT, currentStreak, seasonHighlights,
     playerMatchLog, calcPlayerProfile, calcTeammateStandings, calcPlayFrequency, appearanceCounts,
-    impactRatings, solveLinearSystem, ratingFromImpact, pairKey, teammatePairFreq, combinations,
-    balancedSplits, pickProposals, teamsShareText,
+    impactRatings, solveLinearSystem, ratingFromImpact, pairKey, sameTeamChance, pairHistory, combinations,
+    balancedSplits, pickProposals, proposalPairNotes, teamsShareText,
     scoreFromActions, reconcileActions, buildMatchStats, isMatchEditable, draftFromMatch,
     playerNameError, localDateString, isValidDateString,
   };

@@ -1121,70 +1121,25 @@ function renderHistory() {
   c.innerHTML = seasons.map(sy => {
     const sm = all.filter(m => m.season === sy);
 
-    // ── Season stats ──
-    const agg = {};
-    players.forEach(p => { agg[p.id] = { name: p.name, goals: 0, assists: 0, conceded: 0, concGames: 0, wins: 0, played: 0, streak: 0, lastResult: null }; });
-    let maxGoalMatch = null, maxGoalTotal = 0;
+    // ── Statistiche di stagione (solo chi ha abbastanza presenze: vedi seasonHighlights) ──
+    const hl = seasonHighlights(players, sm);
+    const topGoal = hl.byGoals[0], topAssist = hl.byAssists[0], topKeeper = hl.byKeeper[0];
+    const tiedGoal = hl.byGoals[1] && hl.byGoals[1].goals === topGoal.goals ? hl.byGoals[1] : null;
+    const maxDate = hl.wildest ? fmtDate(hl.wildest.match.date, { day: 'numeric', month: 'short' }) : '';
 
-    sm.forEach(m => {
-      let mTotal = 0;
-      Object.entries(m.stats).forEach(([pid, ps]) => {
-        if (!agg[pid]) return;
-        agg[pid].goals   += ps.goals;
-        agg[pid].assists += ps.assists;
-        agg[pid].played++;
-        if (ps.conceded > 0) { agg[pid].conceded += ps.conceded; agg[pid].concGames++; }
-        if (ps.result === 'W') agg[pid].wins++;
-        mTotal += ps.goals;
-      });
-      if (mTotal > maxGoalTotal) { maxGoalTotal = mTotal; maxGoalMatch = m; }
-    });
-
-    // Streak: corrente — dal match più recente all'indietro
-    const smAsc = [...sm].sort((a,b) => new Date(a.date)-new Date(b.date));
-    players.forEach(p => {
-      const played = smAsc.filter(m => m.stats[p.id]).reverse(); // più recente prima
-      let streak = 0;
-      if (played.length === 0) { agg[p.id].streak = 0; return; }
-      const firstResult = played[0].stats[p.id].result;
-      if (firstResult === 'D') { agg[p.id].streak = 0; return; }
-      for (const m of played) {
-        const r = m.stats[p.id].result;
-        if (r === firstResult) streak++;
-        else break;
-      }
-      agg[p.id].streak = firstResult === 'W' ? streak : -streak;
-    });
-
-    const byGoals   = Object.values(agg).filter(p=>p.played>0).sort((a,b)=>b.goals-a.goals);
-    const byAssists = Object.values(agg).filter(p=>p.played>0).sort((a,b)=>b.assists-a.assists);
-    const byKeeper  = Object.values(agg).filter(p=>p.conceded>0&&p.played>=2).sort((a,b)=>(a.conceded/a.played)-(b.conceded/b.played));
-    const hotPlayers  = Object.values(agg).filter(p=>p.streak>0).sort((a,b)=>b.streak-a.streak);
-    const coldPlayers = Object.values(agg).filter(p=>p.streak<0).sort((a,b)=>a.streak-b.streak);
-
-    const topGoal   = byGoals[0];
-    const topAssist = byAssists[0];
-    const topKeeper = byKeeper[0];
-    const topHot    = hotPlayers[0];
-    const topCold   = coldPlayers[0];
-
-    const getName = id => players.find(p => p.id === id)?.name || '?';
-    let maxInfo = maxGoalMatch ? matchInfo(maxGoalMatch, players) : null;
-    const maxDate = maxGoalMatch ? new Date(maxGoalMatch.date+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short'}) : '';
-
-    // Group streaks by value
-    const hotGroups  = [...new Set(hotPlayers.filter(p=>p.streak>=2).map(p=>p.streak))].sort((a,b)=>b-a)
-      .map(n => `<span style="white-space:nowrap"><strong>${n}W:</strong> ${hotPlayers.filter(p=>p.streak===n).map(p=>p.name).join(', ')}</span>`).join(' &nbsp;·&nbsp; ');
-    const coldGroups = [...new Set(coldPlayers.filter(p=>p.streak<=-2).map(p=>p.streak))].sort((a,b)=>a-b)
-      .map(n => `<span style="white-space:nowrap"><strong>${Math.abs(n)}L:</strong> ${coldPlayers.filter(p=>p.streak===n).map(p=>p.name).join(', ')}</span>`).join(' &nbsp;·&nbsp; ');
+    // Serie raggruppate per lunghezza: "3W: Tizio, Caio · 2W: Sempronio"
+    const streakGroups = (list, letter) => [...new Set(list.map(p => p.streak))]
+      .map(n => `<span style="white-space:nowrap"><strong>${Math.abs(n)}${letter}:</strong> ${list.filter(p => p.streak === n).map(p => p.name).join(', ')}</span>`)
+      .join(' &nbsp;·&nbsp; ');
+    const hotGroups = streakGroups(hl.hot, 'W'), coldGroups = streakGroups(hl.cold, 'L');
 
     const statsHtml = `
-      <div class="sgrid sgrid-3" style="margin-bottom:16px">
+      <div class="sgrid sgrid-3" style="margin-bottom:6px">
         ${topGoal ? `<div class="stat-card">
           <span class="sc-label">Capocannoniere</span>
           <span class="sc-icon">⚽</span>
           <span class="sc-value">${topGoal.name}</span>
-          <span class="sc-sub">${topGoal.goals} gol${byGoals[1] && byGoals[1].goals===topGoal.goals ? ` · ${byGoals[1].name} (pari)` : ''}</span>
+          <span class="sc-sub">${topGoal.goals} gol${tiedGoal ? ` · ${tiedGoal.name} (pari)` : ''}</span>
         </div>` : ''}
         ${topAssist ? `<div class="stat-card">
           <span class="sc-label">Re degli assist</span>
@@ -1206,12 +1161,13 @@ function renderHistory() {
           <span class="sc-label">In difficoltà 🧊</span>
           <span class="sc-sub" style="color:var(--red);font-size:0.78rem;line-height:1.6">${coldGroups}</span>
         </div>` : ''}
-        ${maxInfo ? `<div class="stat-card">
+        ${hl.wildest ? `<div class="stat-card">
           <span class="sc-label">Partita pazza 🤯</span>
-          <span class="sc-value">${maxInfo.sA} – ${maxInfo.sB}</span>
-          <span class="sc-sub">${maxGoalTotal} gol totali · ${maxDate}</span>
+          <span class="sc-value">${hl.wildest.sA} – ${hl.wildest.sB}</span>
+          <span class="sc-sub">${hl.wildest.goals} gol totali · ${maxDate}</span>
         </div>` : ''}
-      </div>`;
+      </div>
+      <p class="table-note" style="margin:0 0 16px">Statistiche dei giocatori calcolate su chi ha almeno il ${hl.minSharePct}% delle presenze: ${hl.minPlayed} partit${hl.minPlayed === 1 ? 'a' : 'e'} su ${hl.total} (${hl.eligibleCount} giocatori).</p>`;
 
     // ── Match cards ──
     const cards = sm.map(m => {
@@ -1698,12 +1654,12 @@ function renderProfiles(selectedPid) {
 // ─── TEAM PICKER ──────────────────────────────────────────────────────────────
 // La forza usata per bilanciare è l'impatto sul risultato (vedi impactRatings in
 // calcetto-core.js), mostrato come voto: 6 = neutro.
-let BM = { present: [], pool: [], picks: [], impact: {} };
+let BM = { present: [], pool: [], picks: [], offset: 0, impact: {}, pairs: {} };
 
 function initBalance() {
   const { players } = loadData();
   BM.present = BM.present.filter(id => players.some(p => p.id === id));
-  BM.pool = []; BM.picks = [];
+  BM.pool = []; BM.picks = []; BM.offset = 0;
   renderBalanceChips();
   $('balanceResults').innerHTML = '';
 }
@@ -1729,7 +1685,7 @@ function toggleBalance(pid) {
   renderBalanceChips();
 }
 function balanceSelectAll() { BM.present = loadData().players.filter(p => !p.inactive).map(p => p.id); renderBalanceChips(); }
-function balanceClear()     { BM.present = []; BM.pool = []; BM.picks = []; renderBalanceChips(); $('balanceResults').innerHTML = ''; }
+function balanceClear()     { BM.present = []; BM.pool = []; BM.picks = []; BM.offset = 0; renderBalanceChips(); $('balanceResults').innerHTML = ''; }
 
 function generateBalanced() {
   const { matches, season } = loadData();
@@ -1737,14 +1693,16 @@ function generateBalanced() {
   if (BM.present.length < 2)  { results.innerHTML = '<p style="color:var(--gold);font-size:0.85rem;padding:8px 0">Seleziona almeno 2 giocatori.</p>'; return; }
   if (BM.present.length > 20) { results.innerHTML = '<p style="color:var(--gold);font-size:0.85rem;padding:8px 0">Troppi giocatori (max 20).</p>'; return; }
   BM.impact = impactRatings(matches, season);
-  BM.pool = balancedSplits(BM.present.slice(), BM.impact, teammatePairFreq(matches));
+  BM.pairs = pairHistory(matches);
+  BM.pool = balancedSplits(BM.present.slice(), BM.impact, BM.pairs);
+  BM.offset = 0;
   renderBalanceProposals();
 }
 
 function renderBalanceProposals() {
   const results = $('balanceResults');
   if (!BM.pool.length) { results.innerHTML = ''; return; }
-  BM.picks = pickProposals(BM.pool, 3, Math.random);
+  BM.picks = pickProposals(BM.pool, 3, BM.offset);
 
   const name = nameLookup(loadData().players);
   const impact = id => BM.impact[id] || 0;
@@ -1765,24 +1723,42 @@ function renderBalanceProposals() {
 
   results.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:4px 0 10px">
-      <span style="font-size:0.76rem;color:var(--text-dim);line-height:1.5">Voto = impatto sul risultato: quanto cambia la differenza reti quando il giocatore è in squadra, a parità di compagni e avversari. 6 = neutro, N/D = mai giocato. Con poche presenze la stima resta prudente. La proposta consigliata è il miglior compromesso tra scarto previsto e distribuzione dei più forti tra le due squadre.</span>
-      <button class="btn btn-secondary btn-sm" style="flex-shrink:0" onclick="renderBalanceProposals()">🎲 Rigenera</button>
+      <span style="font-size:0.76rem;color:var(--text-dim);line-height:1.5">Voto = impatto sul risultato: quanto cambia la differenza reti quando il giocatore è in squadra, a parità di compagni e avversari. 6 = neutro, N/D = mai giocato. Con poche presenze la stima resta prudente. Tutte le proposte sono equilibrate per forza, con i più forti distribuiti tra le due squadre: tra queste vengono prima quelle che mettono insieme chi ha giocato insieme meno del normale e dividono chi è stato insieme troppo spesso.</span>
+      ${BM.pool.length > 3 ? `<button class="btn btn-secondary btn-sm" style="flex-shrink:0" onclick="moreProposals()">🎲 Altre proposte</button>` : ''}
     </div>
     ${BM.picks.map((c, i) => `
       <div class="card" style="margin-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-          <h2 style="margin:0">Proposta ${i + 1} <span style="font-family:'DM Sans',sans-serif;font-weight:400;color:var(--text-muted);font-size:0.74rem">${i === 0 ? 'consigliata' : 'alternativa'}</span></h2>
-          <span style="font-size:0.72rem;color:var(--text-dim)">scarto previsto ${fmt1(c.diff)} gol · ${c.novel}/${c.totalPairs} coppie nuove</span>
+          <h2 style="margin:0">Proposta ${i + 1} <span style="font-family:'DM Sans',sans-serif;font-weight:400;color:var(--text-muted);font-size:0.74rem">${BM.offset === 0 && i === 0 ? 'consigliata' : 'alternativa'}</span></h2>
+          <span style="font-size:0.72rem;color:var(--text-dim)">scarto previsto ${fmt1(c.diff)} gol</span>
         </div>
         <div style="display:flex;gap:12px">
           ${teamCol(c.teamA, 'Squadra A', 'var(--blue)')}
           ${teamCol(c.teamB, 'Squadra B', 'var(--red)')}
         </div>
+        ${pairNotesHtml(c)}
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
           <button class="btn btn-secondary btn-sm" onclick="copyProposal(${i})">📋 Copia per la chat</button>
           ${isAdmin() ? `<button class="btn btn-secondary btn-sm" onclick="useProposal(${i})">⚽ Usa per la nuova partita</button>` : ''}
         </div>
       </div>`).join('')}`;
+}
+
+function moreProposals() {
+  BM.offset = (BM.offset + 3) % BM.pool.length;
+  renderBalanceProposals();
+}
+
+// Riga che spiega la proposta: le coppie più "strane" che riunisce o divide,
+// con quante volte hanno giocato insieme sulle partite in comune.
+function pairNotesHtml(c) {
+  const name = nameLookup(loadData().players);
+  const notes = proposalPairNotes(c, BM.pairs, 2, 5);
+  const list = items => items.map(x => `${name(x.a)} e ${name(x.b)} <span style="color:var(--text-muted)">(${x.together} su ${x.shared})</span>`).join(', ');
+  const parts = [];
+  if (notes.reunited.length) parts.push(`<span style="color:var(--green)">Insieme di rado:</span> ${list(notes.reunited)}`);
+  if (notes.split.length)    parts.push(`<span style="color:var(--gold)">Di solito insieme, qui divisi:</span> ${list(notes.split)}`);
+  return parts.length ? `<p style="font-size:0.72rem;color:var(--text-dim);margin-top:10px;line-height:1.6">${parts.join('<br>')}</p>` : '';
 }
 
 async function copyProposal(i) {
