@@ -1,60 +1,39 @@
+import { isAuthorized } from './_lib/auth.js';
+import { GitHubError, describeGitHubError, readDataFile, writeDataFile } from './_lib/github.js';
+import { shrinkError, validateData } from './_lib/validate.js';
+
+const CONFLICT_MSG = 'I dati sul server sono cambiati dopo che li hai caricati. Ricarica e ripeti la modifica.';
+
+// Body: { data, baseSha, allowShrink? }
+//   baseSha     = versione dei dati da cui è partito il client (da /api/data o da un save precedente)
+//   allowShrink = true solo per l'importazione di un backup, che sostituisce tutto
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  if (!isAuthorized(req)) return res.status(401).json({ error: 'Non autorizzato' });
 
-  // Auth check
-  const token = (req.headers.authorization || '').replace('Bearer ', '');
-  if (!token || token !== process.env.ADMIN_PIN) {
-    return res.status(401).json({ error: 'Non autorizzato' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { data, baseSha, allowShrink } = body;
+  if (typeof baseSha !== 'string' || !baseSha) {
+    return res.status(409).json({ error: 'Versione dei dati mancante: ricarica la pagina e riprova.' });
   }
-
-  const data = req.body;
-  if (!data || !data.players || !data.matches) {
-    return res.status(400).json({ error: 'Dati non validi' });
-  }
-
-  const ghToken = process.env.GITHUB_TOKEN;
-  const repo = process.env.GITHUB_REPO;
+  const invalid = validateData(data);
+  if (invalid) return res.status(400).json({ error: 'Dati non validi: ' + invalid });
 
   try {
-    // Get current file SHA (needed for update)
-    const fileRes = await fetch(
-      `https://api.github.com/repos/${repo}/contents/calcetto_data.json`,
-      { headers: { Authorization: `token ${ghToken}`, 'User-Agent': 'calcetto-app' } }
-    );
+    const current = await readDataFile();
+    if (current.sha !== baseSha) return res.status(409).json({ error: CONFLICT_MSG });
 
-    if (!fileRes.ok) {
-      const err = await fileRes.text();
-      return res.status(500).json({ error: 'Errore GitHub GET: ' + err });
+    if (allowShrink !== true) {
+      const shrink = shrinkError(JSON.parse(current.text), data);
+      if (shrink) return res.status(422).json({ error: shrink });
     }
 
-    const fileData = await fileRes.json();
-    const content = Buffer.from(JSON.stringify(data, null, 2), 'utf-8').toString('base64');
-
-    // Commit updated file
-    const putRes = await fetch(
-      `https://api.github.com/repos/${repo}/contents/calcetto_data.json`,
-      {
-        method: 'PUT',
-        headers: {
-          Authorization: `token ${ghToken}`,
-          'Content-Type': 'application/json',
-          'User-Agent': 'calcetto-app',
-        },
-        body: JSON.stringify({
-          message: `Aggiorna dati calcetto — ${new Date().toISOString().split('T')[0]}`,
-          content,
-          sha: fileData.sha,
-        }),
-      }
-    );
-
-    if (!putRes.ok) {
-      const err = await putRes.text();
-      return res.status(500).json({ error: 'Errore GitHub PUT: ' + err });
-    }
-
-    res.json({ ok: true });
+    const message = `Aggiorna dati calcetto — ${new Date().toISOString().split('T')[0]}`;
+    const { sha } = await writeDataFile(JSON.stringify(data, null, 2), baseSha, message);
+    res.json({ ok: true, sha });
   } catch (e) {
-    res.status(500).json({ error: 'Errore server: ' + e.message });
+    // 409 da GitHub: qualcun altro ha scritto tra la nostra lettura e la scrittura.
+    if (e instanceof GitHubError && e.status === 409) return res.status(409).json({ error: CONFLICT_MSG });
+    res.status(500).json({ error: describeGitHubError(e) });
   }
 }

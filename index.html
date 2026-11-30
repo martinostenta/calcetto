@@ -7,6 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="calcetto-core.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -60,6 +61,18 @@
     tr:hover td { background: var(--green-glow); }
     .pts { font-weight: 800; color: var(--green); }
     .empty td { text-align: center !important; color: var(--text-muted); padding: 28px !important; }
+    /* Tabella frequenza nel profilo: numero partite + % (+ barra sulla colonna Insieme) */
+    .freq-n { color: var(--text); font-weight: 700; }
+    .freq-pct { display: inline-block; min-width: 38px; margin-left: 3px; color: var(--text-dim); }
+    .freq-bar { display: inline-block; width: 44px; height: 5px; margin-right: 8px; border-radius: 3px; background: var(--surface-up); vertical-align: middle; overflow: hidden; }
+    .freq-bar > span { display: block; height: 100%; background: var(--green); border-radius: 3px; }
+    @media (max-width: 600px) {
+      /* Tre colonne numeriche visibili senza scroll orizzontale su telefono */
+      .freq-table th, .freq-table td { padding-left: 6px; padding-right: 6px; }
+      .freq-table th:first-child { min-width: 0; }
+      .freq-pct { min-width: 30px; }
+      .freq-bar { width: 20px; margin-right: 6px; }
+    }
 
     /* ── Cards ── */
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
@@ -143,6 +156,29 @@
     .export-btn:hover { background: #6ee79a; }
     .season-btn { margin-top: 10px; margin-left: 10px; background: var(--gold-dim); color: var(--gold); border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif; font-size: 0.86rem; font-weight: 700; transition: all .15s; }
 
+    /* ── Barre di controllo (stagione, filtri) ── */
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+    .toolbar label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 0.74rem; white-space: nowrap; }
+    .toolbar select { width: auto; padding: 5px 8px; font-size: 0.78rem; }
+    .toolbar-hint, .table-note { font-size: 0.7rem; color: var(--text-muted); }
+    .table-note { margin-top: 6px; min-height: 0; }
+    .table-note:empty { display: none; }
+    .empty-note { text-align: center; color: var(--text-muted); padding: 28px; font-size: 0.82rem; }
+    th.sortable { cursor: pointer; user-select: none; }
+    th.sortable:hover { color: var(--text); }
+    th.sorted { color: var(--green); }
+
+    /* ── Avvisi, giocatori inattivi, pulsanti-link ── */
+    .banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 13px; margin-bottom: 12px; border-radius: var(--radius); border: 1px solid var(--border-light); background: var(--surface-up); font-size: 0.8rem; color: var(--text-dim); }
+    .banner-edit { border-color: var(--gold); background: var(--gold-dim); color: var(--text); }
+    .chip.inactive { border-style: dashed; opacity: .6; }
+    .pli.inactive { opacity: .65; }
+    .tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 4px; font-size: 0.62rem; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; background: var(--surface-up); color: var(--text-dim); border: 1px solid var(--border-light); vertical-align: middle; }
+    .link-btn { background: none; border: none; padding: 0; color: var(--text-dim); font-family: inherit; font-size: 0.74rem; text-decoration: underline; cursor: pointer; }
+    .link-btn:hover { color: var(--green); }
+    .goal-item.editing { outline: 1.5px solid var(--gold); }
+    .btn:disabled { opacity: .5; cursor: wait; transform: none; }
+
     /* ── Toast ── */
     @keyframes toastIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
     #saveStatus { animation: toastIn .3s ease; }
@@ -180,38 +216,56 @@
 </div>
 
 <nav>
-  <button class="active" onclick="showTab('classifica')">Classifica</button>
-  <button class="admin-tab" onclick="showTab('partita')" style="display:none">Nuova Partita</button>
-  <button onclick="showTab('storico')">Storico</button>
-  <button onclick="showTab('profili')">Profili</button>
-  <button onclick="showTab('bilancia')">Team picker</button>
-  <button class="admin-tab" onclick="showTab('giocatori')" style="display:none">Giocatori</button>
+  <button class="active" data-tab="classifica" onclick="showTab('classifica')">Classifica</button>
+  <button class="admin-tab" data-tab="partita" onclick="showTab('partita')" style="display:none">Nuova Partita</button>
+  <button data-tab="storico" onclick="showTab('storico')">Storico</button>
+  <button data-tab="profili" onclick="showTab('profili')">Profili</button>
+  <button data-tab="bilancia" onclick="showTab('bilancia')">Team picker</button>
+  <button class="admin-tab" data-tab="giocatori" onclick="showTab('giocatori')" style="display:none">Giocatori</button>
 </nav>
 
 <main>
 
   <!-- CLASSIFICA -->
   <section id="classifica" class="section active">
-    <div class="standings-wrap">
-      <table>
-        <thead><tr>
-          <th>Giocatore</th><th>Punti</th><th>G</th><th>A</th>
-          <th>-G</th><th>O</th><th>PG</th><th>W</th><th>D</th><th>L</th>
-          <th>Media P</th><th>Media G</th><th>Media A</th><th>Media G-</th><th>% Vitt</th>
-        </tr></thead>
-        <tbody id="standingsBody"></tbody>
-      </table>
+    <div class="toolbar">
+      <label id="seasonPickerWrap" style="display:none">Stagione
+        <select id="seasonPicker" onchange="setViewSeason(this.value)"></select>
+      </label>
+      <label>Presenze minime
+        <select id="minPlayedPicker" onchange="setMinPlayed(this.value)">
+          <option value="1">1</option>
+          <option value="3">3</option>
+          <option value="5">5</option>
+          <option value="10">10</option>
+        </select>
+      </label>
+      <span class="toolbar-hint">Tocca un'intestazione per ordinare</span>
     </div>
+    <div class="standings-wrap" id="standingsTable"></div>
+    <p id="standingsNote" class="table-note"></p>
     <button class="export-btn" onclick="exportImage()">📸 Esporta classifica</button>
     <button class="season-btn admin-only" onclick="newSeason()" style="display:none">🏆 Nuova Stagione</button>
     <div id="chartContainer" class="card" style="margin-top:14px;display:none">
-      <h2 style="margin-bottom:10px">Progressione punti</h2>
+      <div class="toolbar" style="justify-content:space-between;margin-bottom:4px">
+        <h2 style="margin:0">Progressione punti</h2>
+        <label>Mostra
+          <select id="chartTopPicker" onchange="setChartTop(this.value)">
+            <option value="5">Primi 5</option>
+            <option value="8">Primi 8</option>
+            <option value="12">Primi 12</option>
+            <option value="0">Tutti</option>
+          </select>
+        </label>
+      </div>
+      <p class="table-note" style="margin:0 0 8px">Tocca un nome nella legenda per isolarlo, toccalo di nuovo per rivedere tutti.</p>
       <canvas id="progressChart"></canvas>
     </div>
   </section>
 
   <!-- NUOVA PARTITA -->
   <section id="partita" class="section">
+    <div id="partitaBanner"></div>
     <div class="steps">
       <div class="step active" id="step-1">1. Squadre</div>
       <div class="step" id="step-2">2. Azioni</div>
@@ -221,13 +275,14 @@
     <div id="partita-step1">
       <div class="card">
         <h2>Data partita</h2>
-        <input type="date" id="matchDate">
+        <input type="date" id="matchDate" onchange="onMatchDateChange()">
       </div>
       <div class="card">
         <h2>Seleziona giocatori</h2>
         <p style="font-size:0.79rem;color:#888;margin-bottom:10px">1° click → Squadra A &nbsp;|&nbsp; 2° click → Squadra B &nbsp;|&nbsp; 3° click → rimuovi</p>
         <div class="chips" id="playerChips"></div>
         <div id="teamCounter" style="margin-top:10px;font-size:0.82rem"></div>
+        <div id="partitaInactiveToggle" style="margin-top:8px"></div>
       </div>
       <button class="btn btn-primary" onclick="goToStep2()">Avanti →</button>
     </div>
@@ -258,7 +313,8 @@
             <select id="actionKeeper"><option value="">-- seleziona --</option></select>
           </div>
         </div>
-        <button class="btn btn-secondary" onclick="addAction()">+ Aggiungi</button>
+        <button class="btn btn-secondary" id="addActionBtn" onclick="addAction()">+ Aggiungi</button>
+        <button class="btn btn-secondary" id="cancelActionEditBtn" onclick="cancelActionEdit()" style="display:none">Annulla</button>
       </div>
 
       <div class="card">
@@ -280,7 +336,7 @@
       </div>
       <div style="display:flex;gap:8px">
         <button class="btn btn-secondary" onclick="goToStep2()">← Indietro</button>
-        <button class="btn btn-primary" onclick="saveMatch()">✓ Salva Partita</button>
+        <button class="btn btn-primary" id="saveMatchBtn" onclick="saveMatch()">✓ Salva Partita</button>
       </div>
     </div>
   </section>
@@ -299,8 +355,9 @@
   <section id="bilancia" class="section">
     <div class="card">
       <h2>Chi gioca stasera?</h2>
-      <p style="font-size:0.79rem;color:var(--text-dim);margin-bottom:10px">Tocca i presenti. Il sistema propone squadre equilibrate per forza, favorendo accoppiamenti visti raramente.</p>
+      <p style="font-size:0.79rem;color:var(--text-dim);margin-bottom:10px">Tocca i presenti. Il sistema propone le squadre più equilibrate distribuendo i giocatori più forti, e come alternative squadre con compagni che giocano insieme di rado.</p>
       <div class="chips" id="balanceChips"></div>
+      <div id="balanceInactiveToggle" style="margin-top:8px"></div>
       <div id="balanceCount" style="margin-top:10px;font-size:0.82rem"></div>
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
         <button class="btn btn-secondary btn-sm" onclick="balanceSelectAll()">Tutti</button>
@@ -340,45 +397,123 @@
 <canvas id="exportCanvas" style="display:none"></canvas>
 
 <script>
-// ─── DATA ─────────────────────────────────────────────────────────────────────
-let _data = null;
+// La logica pura (punteggi, classifiche, squadre) sta in calcetto-core.js, coperta
+// dai test in test/. Qui c'è solo l'interfaccia: stato, rete e rendering.
+
+// ─── STATO ────────────────────────────────────────────────────────────────────
+let _data = null;     // dati in memoria
+let _sha = null;      // versione dei dati sul repo: la conosce solo l'admin e serve per salvare
+let _saving = false;  // un salvataggio alla volta
+
+// Nome della voce di localStorage per la bozza della partita: non è un segreto.
+const DRAFT_KEY = 'calcetto_bozza_partita_v1'; // gitleaks:allow
+const MEDALS = ['🥇', '🥈', '🥉'];
+const ADMIN_TABS = ['partita', 'giocatori'];
+
+// Scelte di visualizzazione: valgono finché la pagina resta aperta.
+const VIEW = {
+  tab: 'classifica',
+  season: null,          // stagione mostrata in classifica; null = quella in corso
+  minPlayed: 1,          // presenze minime per comparire in classifica
+  chartTop: 8,           // giocatori nel grafico; 0 = tutti
+  profilePid: null,
+  profileSeason: null,   // null = tutte le stagioni
+  sort: { standings: { key: 'points', dir: -1 }, mates: { key: 'played', dir: -1 } },
+  showInactive: { partita: false, bilancia: false },
+};
 
 function loadData() { return _data; }
+function isAdmin() { return !!sessionStorage.getItem('admin_token'); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
+function fmt1(n) { return n.toFixed(1); }
+function fmt2(n) { return n.toFixed(2); }
+function nMatches(n) { return `${n} partit${n === 1 ? 'a' : 'e'}`; }
+function fmtDate(dateStr, opts) { return new Date(dateStr + 'T12:00:00').toLocaleDateString('it-IT', opts); }
+function $(id) { return document.getElementById(id); }
 
-async function saveData(d) {
-  _data = d;
-  _setSaveStatus('saving');
+// ─── RETE E SALVATAGGIO ───────────────────────────────────────────────────────
+// Chiamata alle API: non lancia mai, restituisce sempre { ok, status, body }.
+async function api(path, options = {}) {
   const token = sessionStorage.getItem('admin_token');
-  if (!token) { _setSaveStatus('ok'); return true; } // visitatore, non salva
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = 'Bearer ' + token;
   try {
-    const r = await fetch('/api/save', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify(d),
-    });
-    if (!r.ok) {
-      const err = await r.json().catch(() => ({ error: r.statusText }));
-      _setSaveStatus('err');
-      console.error('Save failed:', err);
-      return false;
-    }
-    _setSaveStatus('ok');
-    return true;
+    const r = await fetch(path, { ...options, headers, cache: 'no-store' });
+    const body = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, body };
   } catch (e) {
-    _setSaveStatus('err');
-    console.error('Save error:', e);
-    return false;
+    return { ok: false, status: 0, body: { error: 'Server non raggiungibile: controlla la connessione.' } };
   }
 }
 
+// L'admin lavora sempre sui dati letti dal repo, con la loro versione: il file
+// statico del sito può essere indietro di un deploy rispetto all'ultimo salvataggio.
+async function refreshAdminData() {
+  const r = await api('/api/data');
+  if (r.ok) { _data = r.body.data; _sha = r.body.sha; }
+  return r;
+}
+
+// Salva `d` come nuovi dati. In memoria cambia qualcosa solo se il server conferma.
+// Restituisce { ok, error }.
+async function saveData(d, opts = {}) {
+  if (!isAdmin()) return { ok: false, error: 'Devi entrare come admin per salvare.' };
+  if (_saving) return { ok: false, error: 'C\'è già un salvataggio in corso: attendi qualche secondo.' };
+  _saving = true;
+  _setSaveStatus('saving');
+  const r = await api('/api/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data: d, baseSha: _sha, allowShrink: opts.allowShrink === true }),
+  });
+  _saving = false;
+
+  if (r.ok) {
+    _data = d;
+    _sha = r.body.sha;
+    _setSaveStatus('ok');
+    return { ok: true };
+  }
+
+  _setSaveStatus('err');
+  let error = r.body.error || `Errore ${r.status}`;
+  if (r.status === 401) {
+    endAdminSession();
+    error = 'Sessione admin scaduta. Rientra con il PIN e riprova: la bozza della partita resta salvata su questo dispositivo.';
+  } else if (r.status === 409) {
+    const fresh = await refreshAdminData();
+    if (fresh.ok) {
+      showTab(VIEW.tab, { keepState: true });
+      error = 'I dati sul server erano cambiati rispetto a quelli che avevi davanti. Ho caricato la versione aggiornata: controlla e ripeti la modifica.';
+    }
+  }
+  return { ok: false, error };
+}
+
+// Applica una modifica ai dati e la salva. `mutate` riceve una copia dei dati e
+// può restituire false per rinunciare. Se il salvataggio fallisce i dati in
+// memoria restano quelli di prima e l'errore viene mostrato.
+async function applyChange(mutate, opts) {
+  const draft = structuredClone(_data);
+  if (mutate(draft) === false) return false;
+  const r = await saveData(draft, opts);
+  if (!r.ok) alert('⚠ Modifica non salvata.\n\n' + r.error);
+  return r.ok;
+}
+
 function _setSaveStatus(s) {
-  const el = document.getElementById('saveStatus');
+  const text = s === 'saving' ? '⏳ Salvataggio...' : s === 'ok' ? '● Salvato' : '⚠ Errore salvataggio';
+  const color = s === 'saving' ? '#e65100' : s === 'ok' ? '#4caf50' : '#e53935';
+  _flash(text, color, s === 'saving');
+}
+
+function _flash(text, color, sticky) {
+  const el = $('saveStatus');
   if (!el) return;
-  if (s === 'saving') { el.textContent = '⏳ Salvataggio...'; el.style.color = '#e65100'; return; }
-  el.textContent = s === 'ok' ? '● Salvato' : '⚠ Errore salvataggio';
-  el.style.color  = s === 'ok' ? '#4caf50' : '#e53935';
+  el.textContent = text;
+  el.style.color = color || '#4caf50';
   clearTimeout(el._t);
-  el._t = setTimeout(() => { el.textContent = ''; }, 2500);
+  if (!sticky) el._t = setTimeout(() => { el.textContent = ''; }, 2500);
 }
 
 async function _initData() {
@@ -389,142 +524,78 @@ async function _initData() {
   } catch {
     _data = { players: [], matches: [], season: new Date().getFullYear() };
   }
-  // Ripristina sessione admin se presente
-  if (sessionStorage.getItem('admin_token')) _setAdminUI(true);
-}
-
-function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
-
-// ─── AUTH ─────────────────────────────────────────────────────────────────────
-function showLoginModal() {
-  const m = document.getElementById('loginModal');
-  m.style.display = 'flex';
-  document.getElementById('pinInput').value = '';
-  document.getElementById('loginError').style.display = 'none';
-  setTimeout(() => document.getElementById('pinInput').focus(), 100);
-}
-function closeLoginModal() { document.getElementById('loginModal').style.display = 'none'; }
-
-async function doLogin() {
-  const pin = document.getElementById('pinInput').value.trim();
-  if (!pin) return;
-  try {
-    const res = await fetch('/api/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin }),
-    });
-    if (!res.ok) throw new Error();
-    const { token } = await res.json();
-    sessionStorage.setItem('admin_token', token);
-    closeLoginModal();
-    _setAdminUI(true);
-  } catch {
-    document.getElementById('loginError').style.display = 'block';
+  // Ripristina la sessione admin se c'è ed è ancora valida.
+  if (isAdmin()) {
+    const r = await refreshAdminData();
+    if (!r.ok) sessionStorage.removeItem('admin_token');
   }
 }
 
-function logout() {
+// ─── AUTH ─────────────────────────────────────────────────────────────────────
+function showLoginModal() {
+  $('loginModal').style.display = 'flex';
+  $('pinInput').value = '';
+  $('loginError').style.display = 'none';
+  setTimeout(() => $('pinInput').focus(), 100);
+}
+function closeLoginModal() { $('loginModal').style.display = 'none'; }
+
+function showLoginError(text) {
+  const el = $('loginError');
+  el.textContent = text;
+  el.style.display = 'block';
+}
+
+async function doLogin() {
+  const pin = $('pinInput').value.trim();
+  if (!pin) return;
+  const r = await api('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin }),
+  });
+  if (!r.ok) {
+    showLoginError(r.status === 401 ? 'PIN errato' : (r.body.error || 'Accesso non riuscito'));
+    return;
+  }
+  sessionStorage.setItem('admin_token', r.body.token);
+  const fresh = await refreshAdminData();
+  if (!fresh.ok) {
+    sessionStorage.removeItem('admin_token');
+    showLoginError(fresh.body.error || 'Impossibile caricare i dati aggiornati');
+    return;
+  }
+  closeLoginModal();
+  _setAdminUI();
+  showTab(VIEW.tab);
+}
+
+function logout() { endAdminSession(); }
+
+function endAdminSession() {
   sessionStorage.removeItem('admin_token');
-  _setAdminUI(false);
-  showTab('classifica');
+  _sha = null;
+  _setAdminUI();
+  showTab(VIEW.tab);
 }
 
-function _setAdminUI(isAdmin) {
-  document.querySelectorAll('.admin-tab, .admin-only').forEach(el => el.style.display = isAdmin ? '' : 'none');
-  document.getElementById('loginBtn').style.display = isAdmin ? 'none' : '';
-  document.getElementById('logoutBtn').style.display = isAdmin ? '' : 'none';
-  // Nascondi anche delete buttons e edit date nello storico se non admin
-  document.querySelectorAll('.match-delete-btn').forEach(el => el.style.visibility = isAdmin ? 'visible' : 'hidden');
+function _setAdminUI() {
+  const admin = isAdmin();
+  document.querySelectorAll('.admin-tab, .admin-only').forEach(el => { el.style.display = admin ? '' : 'none'; });
+  $('loginBtn').style.display = admin ? 'none' : '';
+  $('logoutBtn').style.display = admin ? '' : 'none';
 }
 
-// ─── SCORING ──────────────────────────────────────────────────────────────────
-const PT = { PRESENCE: 10, GOAL: 5, ASSIST: 3, CONCEDED: -1, OWN_GOAL: -3, WIN: 60, DRAW: 30 };
-
-function calculateStandings(players, matches, season) {
-  const s = {};
-  players.forEach(p => {
-    s[p.id] = { id: p.id, name: p.name, points: 0, goals: 0, assists: 0, conceded: 0, ownGoals: 0, played: 0, wins: 0, draws: 0, losses: 0 };
-  });
-
-  matches.filter(m => m.season === season).forEach(m => {
-    if (m.type === 'imported') {
-      // ── Imported match: stats already aggregated per player ──
-      Object.entries(m.stats).forEach(([pid, ps]) => {
-        if (!s[pid]) return;
-        const sp = s[pid];
-        sp.played++;
-        sp.points  += PT.PRESENCE + ps.goals * PT.GOAL + ps.assists * PT.ASSIST +
-                      ps.conceded * PT.CONCEDED + ps.ownGoals * PT.OWN_GOAL;
-        sp.goals    += ps.goals;
-        sp.assists  += ps.assists;
-        sp.conceded += ps.conceded;
-        sp.ownGoals += ps.ownGoals;
-        if      (ps.result === 'W') { sp.wins++;   sp.points += PT.WIN  / ps.teamSize; }
-        else if (ps.result === 'D') { sp.draws++;  sp.points += PT.DRAW / ps.teamSize; }
-        else                          sp.losses++;
-      });
-    } else {
-      // ── Event-based match ──
-      const allPids = [...m.teamA, ...m.teamB];
-      const nA = m.teamA.length, nB = m.teamB.length;
-
-      // Presence
-      allPids.forEach(pid => { if (s[pid]) { s[pid].played++; s[pid].points += PT.PRESENCE; } });
-
-      // Compute score from events
-      let scoreA = 0, scoreB = 0;
-      m.goals.forEach(g => {
-        if (g.type === 'goal') { m.teamA.includes(g.scorerId) ? scoreA++ : scoreB++; }
-        else                   { m.teamA.includes(g.scorerId) ? scoreB++ : scoreA++; }
-      });
-
-      // Win / draw / loss
-      const rA = scoreA > scoreB ? 'W' : scoreA < scoreB ? 'L' : 'D';
-      const rB = scoreB > scoreA ? 'W' : scoreB < scoreA ? 'L' : 'D';
-      m.teamA.forEach(pid => {
-        if (!s[pid]) return;
-        if (rA === 'W') { s[pid].wins++;  s[pid].points += PT.WIN  / nA; }
-        else if (rA === 'D') { s[pid].draws++; s[pid].points += PT.DRAW / nA; }
-        else s[pid].losses++;
-      });
-      m.teamB.forEach(pid => {
-        if (!s[pid]) return;
-        if (rB === 'W') { s[pid].wins++;  s[pid].points += PT.WIN  / nB; }
-        else if (rB === 'D') { s[pid].draws++; s[pid].points += PT.DRAW / nB; }
-        else s[pid].losses++;
-      });
-
-      // Goals, assists, own goals, conceded (per event — keeper tracked per goal)
-      m.goals.forEach(g => {
-        if (g.type === 'goal') {
-          if (s[g.scorerId]) { s[g.scorerId].goals++; s[g.scorerId].points += PT.GOAL; }
-          if (g.assistId && s[g.assistId]) { s[g.assistId].assists++; s[g.assistId].points += PT.ASSIST; }
-        } else {
-          if (s[g.scorerId]) { s[g.scorerId].ownGoals++; s[g.scorerId].points += PT.OWN_GOAL; }
-        }
-        // Keeper of the conceding team gets -1
-        if (g.keeperId && s[g.keeperId]) { s[g.keeperId].conceded++; s[g.keeperId].points += PT.CONCEDED; }
-      });
-    }
-  });
-
-  return Object.values(s).filter(p => p.played > 0).sort((a, b) => b.points - a.points);
-}
-
-// ─── NAV ─────────────────────────────────────────────────────────────────────
-function showTab(tab) {
-  document.querySelectorAll('.section').forEach(el => el.classList.remove('active'));
-  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
-  document.getElementById(tab).classList.add('active');
-  // Trova il bottone giusto per data-tab o testo
-  document.querySelectorAll('nav button').forEach(b => {
-    const t = b.textContent.trim().toLowerCase();
-    const map = { classifica:'classifica', 'nuova partita':'partita', storico:'storico', profili:'profili', 'team picker':'bilancia', giocatori:'giocatori' };
-    if (map[t] === tab) b.classList.add('active');
-  });
+// ─── NAV ──────────────────────────────────────────────────────────────────────
+// keepState: ridisegna la scheda senza azzerare ciò che l'utente sta facendo
+// (usato quando i dati vengono ricaricati dal server).
+function showTab(tab, opts = {}) {
+  if (ADMIN_TABS.includes(tab) && !isAdmin()) tab = 'classifica';
+  VIEW.tab = tab;
+  document.querySelectorAll('.section').forEach(el => el.classList.toggle('active', el.id === tab));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   if (tab === 'classifica') renderStandings();
-  if (tab === 'partita')    initPartita();
+  if (tab === 'partita' && !opts.keepState) initPartita();
   if (tab === 'storico')    renderHistory();
   if (tab === 'profili')    renderProfiles();
   if (tab === 'bilancia')   initBalance();
@@ -532,32 +603,87 @@ function showTab(tab) {
 }
 
 // ─── CLASSIFICA ───────────────────────────────────────────────────────────────
-function fmt2(n) { return n.toFixed(2); }
+const STANDING_COLS = [
+  ['name', 'Giocatore'], ['points', 'Punti'], ['goals', 'G'], ['assists', 'A'], ['conceded', '-G'], ['ownGoals', 'O'],
+  ['played', 'PG'], ['wins', 'W'], ['draws', 'D'], ['losses', 'L'],
+  ['avgPoints', 'Media P'], ['avgGoals', 'Media G'], ['avgAssists', 'Media A'], ['avgConceded', 'Media G-'], ['winPct', '% Vitt'],
+];
 
-function renderStandings() {
-  const { players, matches, season } = loadData();
-  document.getElementById('seasonBadge').textContent = season;
-  const rows = calculateStandings(players, matches, season);
-  const tbody = document.getElementById('standingsBody');
-  if (!rows.length) {
-    tbody.innerHTML = '<tr class="empty"><td colspan="15">Nessuna partita ancora — inizia a registrare!</td></tr>';
-    return;
-  }
-  const m = ['🥇','🥈','🥉'];
-  tbody.innerHTML = rows.map((s, i) => {
+function viewSeason() { return VIEW.season == null ? loadData().season : VIEW.season; }
+
+// Righe della classifica così come sono a schermo: stagione scelta, filtro
+// presenze e ordinamento. La usa anche l'esportazione in immagine.
+function visibleStandings() {
+  const { players, matches } = loadData();
+  const season = viewSeason();
+  const all = calculateStandings(players, matches, season);
+  const sort = VIEW.sort.standings;
+  const rows = sortStandings(all.filter(r => r.played >= VIEW.minPlayed), sort.key, sort.dir);
+  return { season, total: all.length, rows };
+}
+
+// Tabella con le metriche della classifica e intestazioni cliccabili per ordinare.
+// Usata dalla classifica ('standings') e dal rendimento dei compagni ('mates').
+// `rows` deve essere già ordinato secondo VIEW.sort[tableKey].
+function standingsTableHtml(rows, tableKey, firstColLabel) {
+  const sort = VIEW.sort[tableKey];
+  const medals = tableKey === 'standings' && sort.key === 'points' && sort.dir === -1;
+  const head = STANDING_COLS.map(([key, label], i) => {
+    const active = sort.key === key;
+    const arrow = active ? (sort.dir === -1 ? ' ▾' : ' ▴') : '';
+    return `<th class="sortable${active ? ' sorted' : ''}" title="Ordina" onclick="setSort('${tableKey}','${key}')">${i === 0 ? firstColLabel : label}${arrow}</th>`;
+  }).join('');
+  const body = rows.map((s, i) => {
     const pg = s.played;
     return `<tr>
-      <td>${m[i]||''} ${s.name}</td>
+      <td>${medals && i < 3 ? MEDALS[i] + ' ' : ''}${s.name}</td>
       <td class="pts">${Math.round(s.points)}</td>
       <td>${s.goals}</td><td>${s.assists}</td><td>${s.conceded}</td><td>${s.ownGoals}</td>
       <td>${pg}</td><td>${s.wins}</td><td>${s.draws}</td><td>${s.losses}</td>
-      <td>${pg ? fmt2(s.points/pg)   : '—'}</td>
-      <td>${pg ? fmt2(s.goals/pg)    : '—'}</td>
-      <td>${pg ? fmt2(s.assists/pg)  : '—'}</td>
-      <td>${pg ? fmt2(s.conceded/pg) : '—'}</td>
-      <td>${pg ? Math.round(s.wins/pg*100)+'%' : '—'}</td>
+      <td>${fmt2(s.points / pg)}</td>
+      <td>${fmt2(s.goals / pg)}</td>
+      <td>${fmt2(s.assists / pg)}</td>
+      <td>${fmt2(s.conceded / pg)}</td>
+      <td>${Math.round(s.wins / pg * 100)}%</td>
     </tr>`;
   }).join('');
+  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function setSort(tableKey, key) {
+  const sort = VIEW.sort[tableKey];
+  if (sort.key === key) sort.dir = -sort.dir;
+  else { sort.key = key; sort.dir = key === 'name' ? 1 : -1; }
+  if (tableKey === 'standings') renderStandings(); else renderProfiles();
+}
+
+function setViewSeason(value) { VIEW.season = Number(value); renderStandings(); }
+function setMinPlayed(value)  { VIEW.minPlayed = Number(value); renderStandings(); }
+function setChartTop(value)   { VIEW.chartTop = Number(value); renderProgressionChart(); }
+
+function seasonOptionsHtml(seasons, selected, current) {
+  return seasons.map(s => `<option value="${s}"${s === selected ? ' selected' : ''}>${s}${s === current ? ' (in corso)' : ''}</option>`).join('');
+}
+
+function renderStandings() {
+  const { matches, season } = loadData();
+  $('seasonBadge').textContent = season;
+
+  const seasons = seasonList(matches, season);
+  $('seasonPickerWrap').style.display = seasons.length > 1 ? '' : 'none';
+  $('seasonPicker').innerHTML = seasonOptionsHtml(seasons, viewSeason(), season);
+  $('minPlayedPicker').value = String(VIEW.minPlayed);
+
+  const { rows, total, season: shown } = visibleStandings();
+  const box = $('standingsTable');
+  if (!total)            box.innerHTML = `<p class="empty-note">Nessuna partita nella stagione ${shown}: inizia a registrare!</p>`;
+  else if (!rows.length) box.innerHTML = `<p class="empty-note">Nessun giocatore con almeno ${VIEW.minPlayed} presenze.</p>`;
+  else                   box.innerHTML = standingsTableHtml(rows, 'standings', 'Giocatore');
+
+  const hidden = total - rows.length;
+  $('standingsNote').textContent = hidden > 0
+    ? `${hidden} giocator${hidden === 1 ? 'e nascosto' : 'i nascosti'} dal filtro presenze.`
+    : '';
   renderProgressionChart();
 }
 
@@ -565,52 +691,42 @@ function renderStandings() {
 let _progressChart = null;
 
 function renderProgressionChart() {
-  const { players, matches, season } = loadData();
-  const container = document.getElementById('chartContainer');
-  const sm = matches.filter(m => m.season === season).sort((a,b) => new Date(a.date)-new Date(b.date));
-  if (sm.length < 2) { container.style.display = 'none'; return; }
+  const { players, matches } = loadData();
+  const season = viewSeason();
+  const container = $('chartContainer');
+  const sm = matchesOfSeason(matches, season).slice().sort(byDateAsc);
+  if (_progressChart) { _progressChart.destroy(); _progressChart = null; }
+  if (sm.length < 2 || typeof Chart === 'undefined') { container.style.display = 'none'; return; }
   container.style.display = 'block';
+  $('chartTopPicker').value = String(VIEW.chartTop);
 
-  // Trova giocatori attivi nella stagione
-  const activePids = new Set();
-  sm.forEach(m => Object.keys(m.stats).forEach(pid => activePids.add(pid)));
-  const activePlayers = players.filter(p => activePids.has(p.id));
+  // I primi N della classifica per punti: con tutti i giocatori il grafico è illeggibile.
+  const ranked = calculateStandings(players, matches, season);
+  const shown = VIEW.chartTop > 0 ? ranked.slice(0, VIEW.chartTop) : ranked;
+  const labels = sm.map(m => fmtDate(m.date, { day: 'numeric', month: 'short' }));
 
-  const labels = sm.map(m => new Date(m.date+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short'}));
-
-  // Colori distinti via HSL
-  const datasets = activePlayers.map((p, i) => {
-    const hue = Math.round(i * 360 / activePlayers.length);
-    let cum = 0;
-    const data = sm.map(m => {
-      const ps = m.stats[p.id];
-      if (ps) cum += Math.round(PT.PRESENCE + ps.goals*PT.GOAL + ps.assists*PT.ASSIST +
-        ps.conceded*PT.CONCEDED + ps.ownGoals*PT.OWN_GOAL +
-        (ps.result==='W' ? PT.WIN/ps.teamSize : ps.result==='D' ? PT.DRAW/ps.teamSize : 0));
-      return cum;
-    });
-    return {
-      label: p.name,
-      data,
-      borderColor: `hsl(${hue},60%,42%)`,
-      backgroundColor: `hsl(${hue},60%,42%)`,
-      borderWidth: 2,
-      pointRadius: 3,
-      tension: 0.2,
-      fill: false,
-    };
+  const datasets = shown.map((r, i) => {
+    const color = `hsl(${Math.round(i * 360 / shown.length)},65%,55%)`;
+    return { label: r.name, data: cumulativePoints(sm, r.id), borderColor: color, backgroundColor: color,
+             borderWidth: 2, pointRadius: 3, tension: 0.2, fill: false };
   });
 
-  if (_progressChart) { _progressChart.destroy(); _progressChart = null; }
-  const ctx = document.getElementById('progressChart').getContext('2d');
-  _progressChart = new Chart(ctx, {
+  // Tocco su un nome della legenda: isola quel giocatore; secondo tocco: tornano tutti.
+  const isolateOnClick = (e, item, legend) => {
+    const chart = legend.chart, idx = item.datasetIndex;
+    const alreadyIsolated = chart.data.datasets.every((_, i) => chart.isDatasetVisible(i) === (i === idx));
+    chart.data.datasets.forEach((_, i) => chart.setDatasetVisibility(i, alreadyIsolated || i === idx));
+    chart.update();
+  };
+
+  _progressChart = new Chart($('progressChart').getContext('2d'), {
     type: 'line',
     data: { labels, datasets },
     options: {
       responsive: true,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        legend: { position: 'bottom', labels: { color: '#8a9a8d', font: { family: 'DM Sans', size: 10 }, boxWidth: 10, padding: 8 } },
+        legend: { position: 'bottom', onClick: isolateOnClick, labels: { color: '#8a9a8d', font: { family: 'DM Sans', size: 10 }, boxWidth: 10, padding: 8 } },
         tooltip: { itemSort: (a, b) => b.raw - a.raw, backgroundColor: '#1a1f1b', borderColor: '#2c342d', borderWidth: 1, titleColor: '#e8ede9', bodyColor: '#8a9a8d', titleFont: { family: 'DM Sans', weight: '700' }, bodyFont: { family: 'DM Sans' } }
       },
       scales: {
@@ -621,300 +737,362 @@ function renderProgressionChart() {
   });
 }
 
-function newSeason() {
+async function newSeason() {
   const { season } = loadData();
   const next = season + 1;
-  if (!confirm(`Chiudere la stagione ${season} e iniziare la ${next}?\n\nI dati della stagione ${season} rimarranno nello storico.`)) return;
-  const d = loadData();
-  d.season = next;
-  saveData(d);
-  renderStandings();
+  if (!confirm(`Chiudere la stagione ${season} e iniziare la ${next}?\n\nLa classifica ${season} resterà consultabile dal selettore stagione, e le nuove partite conteranno per la ${next}.`)) return;
+  const ok = await applyChange(d => { d.season = next; });
+  if (ok) { VIEW.season = null; renderStandings(); }
 }
 
-// ─── NUOVA PARTITA ────────────────────────────────────────────────────────────
-let CM = {};
+// ─── NUOVA PARTITA / MODIFICA PARTITA ─────────────────────────────────────────
+// CM è la partita in lavorazione. Viene salvata nel browser a ogni modifica, così
+// cambiare scheda, ricaricare la pagina o una sessione scaduta non fanno perdere nulla.
+// Con editId valorizzato si sta modificando una partita già salvata.
+let CM = null;
+let EDITING_ACTION = null; // id dell'azione caricata nel form per essere corretta
+
+function emptyDraft() {
+  return { editId: null, date: localDateString(new Date()), season: loadData().season, teamA: [], teamB: [], goals: [] };
+}
+
+function draftHasContent(d) { return !!(d.editId || d.teamA.length || d.teamB.length || d.goals.length); }
+
+function loadDraft() {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    if (!d || !Array.isArray(d.teamA) || !Array.isArray(d.teamB) || !Array.isArray(d.goals)) return null;
+    const { players, matches } = loadData();
+    if (d.editId && !matches.some(m => m.id === d.editId)) return null; // partita eliminata nel frattempo
+    // Scarta i giocatori che non esistono più e rimette in ordine le azioni.
+    const exists = id => players.some(p => p.id === id);
+    d.teamA = d.teamA.filter(exists);
+    d.teamB = d.teamB.filter(id => exists(id) && !d.teamA.includes(id));
+    d.goals = reconcileActions(d.teamA, d.teamB, d.goals).goals;
+    if (!isValidDateString(d.date)) d.date = localDateString(new Date());
+    d.editId = d.editId || null;
+    return d;
+  } catch {
+    return null;
+  }
+}
+
+function persistDraft() {
+  try {
+    if (draftHasContent(CM)) localStorage.setItem(DRAFT_KEY, JSON.stringify(CM));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch { /* storage non disponibile: la bozza resta solo in memoria */ }
+  renderPartitaBanner();
+}
+
+function clearDraft() {
+  try { localStorage.removeItem(DRAFT_KEY); } catch { /* vedi sopra */ }
+}
 
 function initPartita() {
-  const { season } = loadData();
-  CM = { date: new Date().toISOString().split('T')[0], teamA: [], teamB: [], goals: [], season };
-  document.getElementById('matchDate').value = CM.date;
+  CM = loadDraft() || emptyDraft();
+  EDITING_ACTION = null;
+  $('matchDate').value = CM.date;
   setStep(1);
+  renderPartitaBanner();
   renderChips();
+}
+
+function renderPartitaBanner() {
+  const el = $('partitaBanner');
+  if (CM.editId) {
+    const m = loadData().matches.find(x => x.id === CM.editId);
+    const when = m ? fmtDate(m.date, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    el.innerHTML = `<div class="banner banner-edit"><span>✎ Stai modificando la partita del <strong>${when}</strong>. Finché non salvi, la partita resta com'era.</span>
+      <button class="btn btn-secondary btn-sm" onclick="discardDraft()">Annulla modifica</button></div>`;
+  } else if (draftHasContent(CM)) {
+    el.innerHTML = `<div class="banner"><span>Bozza in corso: resta salvata su questo dispositivo finché non salvi la partita.</span>
+      <button class="btn btn-secondary btn-sm" onclick="discardDraft()">Azzera</button></div>`;
+  } else {
+    el.innerHTML = '';
+  }
+}
+
+function discardDraft() {
+  const question = CM.editId ? 'Annullare la modifica? La partita resterà com\'era.' : 'Azzerare la bozza? Squadre e azioni inserite andranno perse.';
+  if (!confirm(question)) return;
+  const wasEdit = !!CM.editId;
+  clearDraft();
+  if (wasEdit) showTab('storico'); else initPartita();
 }
 
 function setStep(n) {
-  [1,2,3].forEach(i => {
-    document.getElementById('step-'+i).className = 'step'+(i===n?' active':i<n?' done':'');
-    document.getElementById('partita-step'+i).style.display = i===n ? 'block' : 'none';
+  [1, 2, 3].forEach(i => {
+    $('step-' + i).className = 'step' + (i === n ? ' active' : i < n ? ' done' : '');
+    $('partita-step' + i).style.display = i === n ? 'block' : 'none';
   });
+}
+
+function onMatchDateChange() {
+  const value = $('matchDate').value;
+  if (!isValidDateString(value)) return;
+  CM.date = value;
+  persistDraft();
+}
+
+function toggleInactive(where) {
+  VIEW.showInactive[where] = !VIEW.showInactive[where];
+  if (where === 'partita') renderChips(); else renderBalanceChips();
+}
+
+// Giocatori da proporre come chip: gli attivi, più gli inattivi già selezionati
+// o tutti gli inattivi se l'utente ha chiesto di vederli.
+function chipPlayers(where, selectedIds) {
+  const { players } = loadData();
+  const inactive = players.filter(p => p.inactive);
+  const list = players.filter(p => !p.inactive || VIEW.showInactive[where] || selectedIds.includes(p.id));
+  const toggle = inactive.length
+    ? `<button class="link-btn" onclick="toggleInactive('${where}')">${VIEW.showInactive[where] ? 'Nascondi inattivi' : `Mostra inattivi (${inactive.length})`}</button>`
+    : '';
+  return { list, toggle };
 }
 
 function renderChips() {
-  const { players } = loadData();
-  const c = document.getElementById('playerChips');
-  if (!players.length) { c.innerHTML = '<p style="color:#aaa;font-size:0.82rem">Aggiungi giocatori prima.</p>'; return; }
-  c.innerHTML = players.map(p => {
+  const c = $('playerChips');
+  const { list, toggle } = chipPlayers('partita', [...CM.teamA, ...CM.teamB]);
+  $('partitaInactiveToggle').innerHTML = toggle;
+  if (!loadData().players.length) { c.innerHTML = '<p style="color:#aaa;font-size:0.82rem">Aggiungi giocatori prima.</p>'; return; }
+  c.innerHTML = list.map(p => {
     const inA = CM.teamA.includes(p.id), inB = CM.teamB.includes(p.id);
     const badge = inA ? '<span class="badge">A</span>' : inB ? '<span class="badge">B</span>' : '';
-    return `<div class="chip ${inA?'in-a':inB?'in-b':''}" onclick="cycleTeam('${p.id}')">${p.name}${badge}</div>`;
+    return `<div class="chip ${inA ? 'in-a' : inB ? 'in-b' : ''}${p.inactive ? ' inactive' : ''}" onclick="cycleTeam('${p.id}')">${p.name}${badge}</div>`;
   }).join('');
 
   const nA = CM.teamA.length, nB = CM.teamB.length;
-  const ok = nA > 0 && nB > 0 && nA === nB;
-  document.getElementById('teamCounter').innerHTML =
+  $('teamCounter').innerHTML =
     `<span style="color:var(--blue);font-weight:700">A: ${nA}</span>` +
     `<span style="color:#bbb;margin:0 6px">·</span>` +
     `<span style="color:var(--red);font-weight:700">B: ${nB}</span>` +
-    (ok ? `<span style="color:#888;margin-left:6px;font-size:0.72rem">${nA}v${nB}</span>` :
-          nA !== nB && nA > 0 && nB > 0 ? `<span style="color:#e65100;margin-left:6px;font-size:0.72rem">squadre sbilanciate</span>` : '');
+    (nA > 0 && nA === nB ? `<span style="color:#888;margin-left:6px;font-size:0.72rem">${nA}v${nB}</span>` :
+     nA > 0 && nB > 0    ? `<span style="color:#e65100;margin-left:6px;font-size:0.72rem">squadre sbilanciate</span>` : '');
 }
 
 function cycleTeam(pid) {
-  if      (CM.teamA.includes(pid)) { CM.teamA = CM.teamA.filter(x=>x!==pid); CM.teamB.push(pid); }
-  else if (CM.teamB.includes(pid)) { CM.teamB = CM.teamB.filter(x=>x!==pid); }
-  else                               { CM.teamA.push(pid); }
+  if      (CM.teamA.includes(pid)) { CM.teamA = CM.teamA.filter(x => x !== pid); CM.teamB.push(pid); }
+  else if (CM.teamB.includes(pid)) { CM.teamB = CM.teamB.filter(x => x !== pid); }
+  else                             { CM.teamA.push(pid); }
+  persistDraft();
   renderChips();
 }
 
+function goToStep1() { setStep(1); renderChips(); }
+
 function goToStep2() {
   if (!CM.teamA.length || !CM.teamB.length) { alert('Seleziona almeno un giocatore per squadra.'); return; }
-  CM.date = document.getElementById('matchDate').value || CM.date;
+  if (!isValidDateString($('matchDate').value)) { alert('Inserisci una data valida.'); return; }
+  CM.date = $('matchDate').value;
+
+  // Se le squadre sono cambiate dopo aver inserito azioni, le azioni vanno riallineate.
+  const rec = reconcileActions(CM.teamA, CM.teamB, CM.goals);
+  if (rec.dropped || rec.adjusted) {
+    const parts = [];
+    if (rec.dropped)  parts.push(`${rec.dropped} azion${rec.dropped === 1 ? 'e sarà eliminata' : 'i saranno eliminate'} (giocatore non più in squadra)`);
+    if (rec.adjusted) parts.push(`${rec.adjusted} azion${rec.adjusted === 1 ? 'e perderà' : 'i perderanno'} assist o portiere (non più validi)`);
+    if (!confirm('Le squadre sono cambiate rispetto alle azioni inserite:\n\n- ' + parts.join('\n- ') + '\n\nContinuare?')) return;
+    CM.goals = rec.goals;
+  }
+  persistDraft();
   setStep(2);
-  refreshActionSelects();
+  resetActionForm();
   renderActions();
 }
 
-function allPlayersOpts(includeEmpty = true) {
-  const { players } = loadData();
-  const all = [...CM.teamA, ...CM.teamB];
-  const opts = all.map(id => {
-    const p = players.find(x => x.id === id);
-    const t = CM.teamA.includes(id) ? 'A' : 'B';
-    return p ? `<option value="${id}">[${t}] ${p.name}</option>` : '';
-  }).join('');
-  return (includeEmpty ? '<option value="">-- seleziona --</option>' : '') + opts;
-}
-
-function refreshActionSelects() {
-  // Populate scorer with all players
-  const { players } = loadData();
-  const all = [...CM.teamA, ...CM.teamB];
-  const allOpts = '<option value="">-- seleziona --</option>' + all.map(id => {
-    const p = players.find(x => x.id === id);
-    const t = CM.teamA.includes(id) ? 'A' : 'B';
-    return p ? `<option value="${id}">[${t}] ${p.name}</option>` : '';
-  }).join('');
-  document.getElementById('actionPlayer').innerHTML = allOpts;
-  document.getElementById('actionAssist').innerHTML = '<option value="">-- nessuno --</option>';
-  document.getElementById('actionKeeper').innerHTML = '<option value="">-- seleziona --</option>';
-}
+function goToStep3() { setStep(3); renderSummary(); }
 
 function teamOf(pid) { return CM.teamA.includes(pid) ? 'A' : 'B'; }
 
-function onTypeChange() {
-  const scorerId = document.getElementById('actionPlayer').value;
-  if (scorerId) updateAssistAndKeeper(scorerId);
-  const isOwn = document.getElementById('actionType').value === 'owngoal';
-  document.getElementById('assistRow').style.display = isOwn ? 'none' : 'block';
+function playerOptions(ids, placeholder, withTeam) {
+  const getName = nameLookup(loadData().players);
+  return `<option value="">${placeholder}</option>` +
+    ids.map(id => `<option value="${id}">${withTeam ? `[${teamOf(id)}] ` : ''}${getName(id)}</option>`).join('');
 }
 
-function onScorerChange() {
-  const scorerId = document.getElementById('actionPlayer').value;
-  if (scorerId) updateAssistAndKeeper(scorerId);
+function resetActionForm() {
+  EDITING_ACTION = null;
+  $('actionType').value = 'goal';
+  $('actionPlayer').innerHTML = playerOptions([...CM.teamA, ...CM.teamB], '-- seleziona --', true);
+  $('actionAssist').innerHTML = playerOptions([], '-- nessuno --');
+  $('actionKeeper').innerHTML = playerOptions([], '-- seleziona --');
+  $('assistRow').style.display = 'block';
+  $('addActionBtn').textContent = '+ Aggiungi';
+  $('cancelActionEditBtn').style.display = 'none';
 }
 
-function updateAssistAndKeeper(scorerId) {
-  const { players } = loadData();
-  const getName = id => players.find(p => p.id === id)?.name || '?';
-  const isOwn = document.getElementById('actionType').value === 'owngoal';
-  const scorerTeam = teamOf(scorerId);
+function onTypeChange()   { updateAssistAndKeeper(); }
+function onScorerChange() { updateAssistAndKeeper(); }
 
-  // Assist: same team as scorer (only for normal goals)
-  if (!isOwn) {
-    const sameTeam = (scorerTeam === 'A' ? CM.teamA : CM.teamB).filter(id => id !== scorerId);
-    document.getElementById('actionAssist').innerHTML =
-      '<option value="">-- nessuno --</option>' +
-      sameTeam.map(id => `<option value="${id}">${getName(id)}</option>`).join('');
-  }
-
-  // Keeper: opposing team for normal goal, same team for own goal
-  const keeperTeamIds = isOwn
-    ? (scorerTeam === 'A' ? CM.teamA : CM.teamB)   // own goal: keeper of same team concedes
-    : (scorerTeam === 'A' ? CM.teamB : CM.teamA);   // normal goal: keeper of opposing team concedes
-  document.getElementById('actionKeeper').innerHTML =
-    '<option value="">-- seleziona --</option>' +
-    keeperTeamIds.map(id => `<option value="${id}">${getName(id)}</option>`).join('');
+// Assist: compagni di chi ha segnato (solo per i gol).
+// Portiere: della squadra che subisce, cioè gli avversari per un gol, la propria per un autogol.
+function updateAssistAndKeeper() {
+  const scorerId = $('actionPlayer').value;
+  const isOwn = $('actionType').value === 'owngoal';
+  $('assistRow').style.display = isOwn ? 'none' : 'block';
+  if (!scorerId) return;
+  const own   = teamOf(scorerId) === 'A' ? CM.teamA : CM.teamB;
+  const other = teamOf(scorerId) === 'A' ? CM.teamB : CM.teamA;
+  $('actionAssist').innerHTML = playerOptions(isOwn ? [] : own.filter(id => id !== scorerId), '-- nessuno --');
+  $('actionKeeper').innerHTML = playerOptions(isOwn ? own : other, '-- seleziona --');
 }
 
+// Aggiunge una nuova azione, oppure aggiorna quella caricata nel form con editAction.
 function addAction() {
-  const type     = document.getElementById('actionType').value;
-  const scorerId = document.getElementById('actionPlayer').value;
-  const assistId = document.getElementById('actionAssist').value;
-  const keeperId = document.getElementById('actionKeeper').value;
+  const type     = $('actionType').value;
+  const scorerId = $('actionPlayer').value;
+  const assistId = $('actionAssist').value;
+  const keeperId = $('actionKeeper').value;
   if (!scorerId) { alert('Seleziona il giocatore.'); return; }
 
-  const action = { id: uid(), type, scorerId };
+  const action = { id: EDITING_ACTION || uid(), type, scorerId };
   if (type === 'goal' && assistId) action.assistId = assistId;
   if (keeperId) action.keeperId = keeperId;
-  CM.goals.push(action);
 
-  document.getElementById('actionPlayer').value = '';
-  document.getElementById('actionAssist').innerHTML = '<option value="">-- nessuno --</option>';
-  // Keep keeper selected (usually same person stays in goal)
+  const idx = CM.goals.findIndex(g => g.id === EDITING_ACTION);
+  if (idx >= 0) CM.goals[idx] = action; // resta nella stessa posizione
+  else CM.goals.push(action);
+
+  persistDraft();
+  resetActionForm();
   renderActions();
 }
 
-function removeAction(id) { CM.goals = CM.goals.filter(g => g.id !== id); renderActions(); }
+function editAction(id) {
+  const g = CM.goals.find(x => x.id === id);
+  if (!g) return;
+  resetActionForm();
+  EDITING_ACTION = id;
+  $('actionType').value = g.type;
+  $('actionPlayer').value = g.scorerId;
+  updateAssistAndKeeper();
+  $('actionAssist').value = g.assistId || '';
+  $('actionKeeper').value = g.keeperId || '';
+  $('addActionBtn').textContent = '✓ Aggiorna azione';
+  $('cancelActionEditBtn').style.display = '';
+  renderActions();
+  $('actionType').scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function cancelActionEdit() { resetActionForm(); renderActions(); }
+
+function removeAction(id) {
+  CM.goals = CM.goals.filter(g => g.id !== id);
+  if (EDITING_ACTION === id) resetActionForm();
+  persistDraft();
+  renderActions();
+}
 
 function renderActions() {
-  const { players } = loadData();
-  const getName = id => players.find(p => p.id === id)?.name || '?';
-  const getTeam = id => CM.teamA.includes(id) ? 'A' : 'B';
+  const getName = nameLookup(loadData().players);
+  const { sA, sB } = scoreFromActions(CM.teamA, CM.goals);
+  $('scoreDisplay').textContent = CM.goals.length ? `· A ${sA} : ${sB} B` : '';
 
-  let sA = 0, sB = 0;
-  CM.goals.forEach(g => {
-    if (g.type === 'goal') { CM.teamA.includes(g.scorerId) ? sA++ : sB++; }
-    else                   { CM.teamA.includes(g.scorerId) ? sB++ : sA++; }
-  });
-  document.getElementById('scoreDisplay').textContent = CM.goals.length ? `— A ${sA} : ${sB} B` : '';
-
-  const c = document.getElementById('actionsList');
+  const c = $('actionsList');
   if (!CM.goals.length) { c.innerHTML = '<p style="color:#aaa;font-size:0.82rem">Nessuna azione ancora</p>'; return; }
 
   c.innerHTML = CM.goals.map((g, i) => {
-    const scorerTeam = getTeam(g.scorerId);
-    const goalTeam   = g.type === 'owngoal'
-      ? (scorerTeam === 'A' ? 'B' : 'A')  // autogol segna per l'avversario
-      : scorerTeam;
-    const isA   = goalTeam === 'A';
-    const color  = isA ? 'var(--blue)' : 'var(--red)';
-    const bg     = isA ? 'var(--blue-bg)' : 'var(--red-bg)';
+    const scorerTeam = teamOf(g.scorerId);
+    const goalTeam   = g.type === 'owngoal' ? (scorerTeam === 'A' ? 'B' : 'A') : scorerTeam; // l'autogol segna per l'avversario
+    const color = goalTeam === 'A' ? 'var(--blue)' : 'var(--red)';
+    const bg    = goalTeam === 'A' ? 'var(--blue-bg)' : 'var(--red-bg)';
 
-    let desc;
-    if (g.type === 'goal') {
-      desc = `⚽ <strong>${getName(g.scorerId)}</strong>`;
-      if (g.assistId) desc += ` <span style="color:#888;font-size:0.78rem">↳ ${getName(g.assistId)}</span>`;
-    } else {
-      desc = `🔴 Autogol <strong>${getName(g.scorerId)}</strong>`;
-    }
-    return `<div class="goal-item" style="background:${bg};border-left-color:${color}">
+    let desc = g.type === 'goal'
+      ? `⚽ <strong>${getName(g.scorerId)}</strong>`
+      : `🔴 Autogol <strong>${getName(g.scorerId)}</strong>`;
+    if (g.assistId) desc += ` <span style="color:#888;font-size:0.78rem">↳ ${getName(g.assistId)}</span>`;
+    desc += g.keeperId
+      ? ` <span style="color:#888;font-size:0.72rem">🧤 ${getName(g.keeperId)}</span>`
+      : ` <span style="color:var(--gold);font-size:0.72rem">senza portiere</span>`;
+    return `<div class="goal-item${EDITING_ACTION === g.id ? ' editing' : ''}" style="background:${bg};border-left-color:${color}">
       <span style="font-size:0.7rem;font-weight:800;color:${color};min-width:14px">${goalTeam}</span>
-      <span style="flex:1;margin-left:6px">${i+1}. ${desc}</span>
-      <button class="btn btn-danger btn-sm" onclick="removeAction('${g.id}')">✕</button>
+      <span style="flex:1;margin-left:6px">${i + 1}. ${desc}</span>
+      <button class="btn btn-secondary btn-sm" title="Correggi" onclick="editAction('${g.id}')">✎</button>
+      <button class="btn btn-danger btn-sm" title="Elimina" onclick="removeAction('${g.id}')">✕</button>
     </div>`;
   }).join('');
 }
 
-function goToStep1() { setStep(1); renderChips(); }
-function goToStep3() { setStep(3); renderSummary(); }
-
 function renderSummary() {
-  const { players } = loadData();
-  const getName = id => players.find(p => p.id === id)?.name || '?';
-  let sA = 0, sB = 0;
-  CM.goals.forEach(g => {
-    if (g.type === 'goal') { CM.teamA.includes(g.scorerId) ? sA++ : sB++; }
-    else                   { CM.teamA.includes(g.scorerId) ? sB++ : sA++; }
-  });
+  const getName = nameLookup(loadData().players);
+  const { sA, sB } = scoreFromActions(CM.teamA, CM.goals);
   const result = sA > sB ? 'Vince Squadra A' : sB > sA ? 'Vince Squadra B' : 'Pareggio';
-  const color  = sA > sB ? 'var(--blue)' : sB > sA ? 'var(--red)' : 'var(--green);';
-  document.getElementById('summaryContent').innerHTML = `
+  const color  = sA > sB ? 'var(--blue)' : sB > sA ? 'var(--red)' : 'var(--green)';
+  const season = CM.editId ? CM.season : loadData().season;
+  const teamList = ids => ids.map(id => `<p style="font-size:0.85rem;padding:2px 0">${getName(id)}</p>`).join('');
+  $('saveMatchBtn').textContent = CM.editId ? '✓ Salva modifiche' : '✓ Salva Partita';
+  $('summaryContent').innerHTML = `
     <div class="match-score">${sA} – ${sB}</div>
     <p style="text-align:center;font-weight:700;margin-bottom:14px;color:${color}">${result}</p>
     <div class="two-col">
-      <div><p style="color:var(--blue);font-weight:700;margin-bottom:6px">Squadra A</p>
-           ${CM.teamA.map(id=>`<p style="font-size:0.85rem;padding:2px 0">${getName(id)}</p>`).join('')}</div>
-      <div><p style="color:var(--red);font-weight:700;margin-bottom:6px">Squadra B</p>
-           ${CM.teamB.map(id=>`<p style="font-size:0.85rem;padding:2px 0">${getName(id)}</p>`).join('')}</div>
+      <div><p style="color:var(--blue);font-weight:700;margin-bottom:6px">Squadra A</p>${teamList(CM.teamA)}</div>
+      <div><p style="color:var(--red);font-weight:700;margin-bottom:6px">Squadra B</p>${teamList(CM.teamB)}</div>
     </div>
-    <p style="font-size:0.78rem;color:var(--text-muted);margin-top:10px">${CM.goals.length} azioni • ${CM.date} • Stagione ${CM.season}</p>
+    <p style="font-size:0.78rem;color:var(--text-muted);margin-top:10px">${CM.goals.length} azioni • ${CM.date} • Stagione ${season}</p>
 `;
 }
 
 async function saveMatch() {
-  const d = loadData();
-  const allPids = [...CM.teamA, ...CM.teamB];
-  const nA = CM.teamA.length, nB = CM.teamB.length;
+  if (_saving) return;
+  const { matches } = loadData();
+  if (!CM.teamA.length || !CM.teamB.length) { alert('Seleziona almeno un giocatore per squadra.'); return; }
+  if (!isValidDateString(CM.date)) { alert('La data della partita non è valida.'); return; }
+  const rec = reconcileActions(CM.teamA, CM.teamB, CM.goals);
+  if (rec.dropped || rec.adjusted) { alert('Le azioni non corrispondono più alle squadre: torna al passo 1 e ripassa dal passo 2 per riallinearle.'); return; }
+  if (CM.editId && !matches.some(m => m.id === CM.editId)) { alert('La partita che stavi modificando non esiste più.'); return; }
+  if (matches.some(m => m.date === CM.date && m.id !== CM.editId) &&
+      !confirm(`Esiste già una partita con data ${CM.date}. Salvare comunque?`)) return;
 
-  // Compute score
-  let sA = 0, sB = 0;
-  CM.goals.forEach(g => {
-    if (g.type === 'goal') { CM.teamA.includes(g.scorerId) ? sA++ : sB++; }
-    else                   { CM.teamA.includes(g.scorerId) ? sB++ : sA++; }
-  });
-  const rA = sA > sB ? 'W' : sA < sB ? 'L' : 'D';
-  const rB = sB > sA ? 'W' : sB < sA ? 'L' : 'D';
-
-  // Init per-player stats
-  const ps = {};
-  allPids.forEach(pid => {
-    const team = CM.teamA.includes(pid) ? 'A' : 'B';
-    ps[pid] = { goals: 0, assists: 0, ownGoals: 0, conceded: 0,
-                team, result: team === 'A' ? rA : rB,
-                teamSize: team === 'A' ? nA : nB };
-  });
-
-  // Accumulate from goal events
-  CM.goals.forEach(g => {
-    if (g.type === 'goal') {
-      if (ps[g.scorerId]) ps[g.scorerId].goals++;
-      if (g.assistId && ps[g.assistId]) ps[g.assistId].assists++;
+  const editId = CM.editId;
+  const match = { date: CM.date, stats: buildMatchStats(CM.teamA, CM.teamB, CM.goals), actions: CM.goals };
+  const btn = $('saveMatchBtn');
+  btn.disabled = true;
+  const ok = await applyChange(d => {
+    if (editId) {
+      const m = d.matches.find(x => x.id === editId);
+      if (!m) return false;
+      Object.assign(m, match);
     } else {
-      if (ps[g.scorerId]) ps[g.scorerId].ownGoals++;
+      d.matches.push({ id: uid(), type: 'imported', season: d.season, ...match });
     }
-    if (g.keeperId && ps[g.keeperId]) ps[g.keeperId].conceded++;
   });
+  btn.disabled = false;
+  if (!ok) return; // l'errore è già stato mostrato e la bozza è ancora lì
 
-  d.matches.push({ id: uid(), type: 'imported', date: CM.date, season: CM.season, stats: ps, actions: CM.goals });
-  const ok = await saveData(d);
-  if (!ok) {
-    alert('⚠ Errore nel salvataggio. Controlla la console e riprova.');
-    return;
-  }
-  alert('Partita salvata ✓');
-  showTab('classifica');
+  clearDraft();
+  CM = null;
+  if (!editId) VIEW.season = null; // la classifica torna sulla stagione in corso, dove è finita la partita
+  alert(editId ? 'Partita aggiornata ✓' : 'Partita salvata ✓');
+  showTab(editId ? 'storico' : 'classifica');
 }
 
 // ─── STORICO ─────────────────────────────────────────────────────────────────
-
-// Compute score + per-team player stats from any match format
+// Risultato, giocatori per squadra e MVP di una partita.
 function matchInfo(m, players) {
-  const getName = id => players.find(p => p.id === id)?.name || '?';
+  const getName = nameLookup(players);
   const statsA = [], statsB = [];
-  let sA = 0, sB = 0;
+  Object.entries(m.stats).forEach(([pid, ps]) => (ps.team === 'A' ? statsA : statsB).push({ id: pid, name: getName(pid), ...ps }));
+  return { ...matchScore(m), statsA, statsB, ...matchMvp(m) };
+}
 
-  Object.entries(m.stats).forEach(([pid, ps]) => {
-    const entry = { id: pid, name: getName(pid), ...ps };
-    if (ps.team === 'A') statsA.push(entry);
-    else                 statsB.push(entry);
-    if (ps.team === 'A') sA += ps.goals - ps.ownGoals;
-    else                 sB += ps.goals - ps.ownGoals;
-  });
-  // own goals flip: own goal by A scores for B
-  Object.values(m.stats).forEach(ps => {
-    if (ps.ownGoals > 0) {
-      if (ps.team === 'A') { sA -= ps.ownGoals*2; sB += ps.ownGoals*0; } // already counted wrong above
-    }
-  });
+// Pulsanti admin sulla card di una partita. Le partite importate all'inizio
+// (id "imported_N") non si eliminano; quelle senza elenco azioni non si modificano.
+function matchAdminButtons(m) {
+  if (!isAdmin()) return '';
+  const btn = (right, title, onclick, label) =>
+    `<button title="${title}" onclick="${onclick}" style="position:absolute;top:7px;right:${right}px;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);background:var(--surface-up);color:var(--text-muted);cursor:pointer;font-size:0.6rem;padding:0;display:flex;align-items:center;justify-content:center;line-height:1">${label}</button>`;
+  const canDelete = !m.id.startsWith('imported_');
+  return (canDelete ? btn(7, 'Elimina partita', `deleteMatch('${m.id}')`, '✕') : '') +
+         (isMatchEditable(m) ? btn(canDelete ? 30 : 7, 'Modifica partita', `editMatch('${m.id}')`, '✎') : '');
+}
 
-  // Recalculate cleanly
-  sA = 0; sB = 0;
-  Object.entries(m.stats).forEach(([pid, ps]) => {
-    if (ps.team === 'A') { sA += ps.goals; sB += ps.ownGoals; }
-    else                 { sB += ps.goals; sA += ps.ownGoals; }
-  });
-
-  // MVP: highest points in this match (supports ties)
-  let mvpIds = [], mvpPts = -Infinity;
-  Object.entries(m.stats).forEach(([pid, ps]) => {
-    const pts = PT.PRESENCE + ps.goals*PT.GOAL + ps.assists*PT.ASSIST +
-                ps.conceded*PT.CONCEDED + ps.ownGoals*PT.OWN_GOAL +
-                (ps.result==='W' ? PT.WIN/ps.teamSize : ps.result==='D' ? PT.DRAW/ps.teamSize : 0);
-    if (pts > mvpPts) { mvpPts = pts; mvpIds = [pid]; }
-    else if (pts === mvpPts) { mvpIds.push(pid); }
-  });
-
-  return { sA, sB, statsA, statsB, mvpIds, mvpPts };
+function matchDateLabel(m, dateStr) {
+  const base = 'font-size:0.68rem;color:var(--text-muted)';
+  return isAdmin()
+    ? `<span style="${base};cursor:pointer" title="Modifica data" onclick="editMatchDate('${m.id}')">${dateStr}</span>`
+    : `<span style="${base}">${dateStr}</span>`;
 }
 
 function playerRow(p, mvpIds) {
@@ -932,7 +1110,7 @@ function playerRow(p, mvpIds) {
 }
 
 function renderHistory() {
-  const { players, matches, season } = loadData();
+  const { players, matches } = loadData();
   const c = document.getElementById('historicContent');
 
   const all = [...matches].sort((a,b) => new Date(b.date)-new Date(a.date));
@@ -1018,7 +1196,7 @@ function renderHistory() {
           <span class="sc-label">Miglior portiere</span>
           <span class="sc-icon">🧤</span>
           <span class="sc-value">${topKeeper.name}</span>
-          <span class="sc-sub">${topKeeper.conceded} subiti in ${topKeeper.played} partite</span>
+          <span class="sc-sub">${topKeeper.conceded} subiti in ${nMatches(topKeeper.played)}</span>
         </div>` : ''}
         ${hotGroups ? `<div class="stat-card">
           <span class="sc-label">In forma 🔥</span>
@@ -1040,7 +1218,6 @@ function renderHistory() {
       const { sA, sB, statsA, statsB, mvpIds } = matchInfo(m, players);
       const winner = sA > sB ? 'A' : sB > sA ? 'B' : null;
       const dateStr = new Date(m.date+'T12:00:00').toLocaleDateString('it-IT', {day:'numeric', month:'short', year:'numeric'});
-      const canDelete = m.id && !m.id.startsWith('imported_');
 
       const teamCol = (stats, team) => {
         const won  = winner === team;
@@ -1069,7 +1246,7 @@ function renderHistory() {
         })() : '';
 
       return `<div class="match-card" style="padding:0;display:flex;flex-direction:column;position:relative">
-        <button class="match-delete-btn" onclick="deleteMatch('${m.id}')" style="position:absolute;top:7px;right:7px;visibility:${canDelete && sessionStorage.getItem('admin_token')?'visible':'hidden'};width:18px;height:18px;border-radius:50%;border:1px solid var(--border);background:var(--surface-up);color:var(--text-muted);cursor:pointer;font-size:0.6rem;padding:0;display:flex;align-items:center;justify-content:center;line-height:1">✕</button>
+        ${matchAdminButtons(m)}
         <button onclick="exportMatchImage('${m.id}')" title="Esporta immagine" style="position:absolute;top:7px;left:7px;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);background:var(--surface-up);color:var(--text-dim);cursor:pointer;font-size:0.6rem;padding:0;display:flex;align-items:center;justify-content:center;line-height:1">📸</button>
         <div style="display:flex;flex-direction:column;align-items:center;padding:12px 0 8px;gap:4px">
           <div style="display:inline-flex;align-items:center;gap:10px;background:var(--surface-up);border:1px solid var(--border);border-radius:20px;padding:5px 16px">
@@ -1077,7 +1254,7 @@ function renderHistory() {
             <span style="font-size:0.7rem;color:var(--text-muted)">–</span>
             <span style="font-family:'Archivo Black',sans-serif;font-size:1.15rem;color:${winner==='B'?'var(--green)':'var(--text-dim)'}">${sB}</span>
           </div>
-          <span style="font-size:0.68rem;color:var(--text-muted);cursor:pointer" title="Modifica data" onclick="editMatchDate('${m.id}')">${dateStr}</span>
+          ${matchDateLabel(m, dateStr)}
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border);gap:1px;background:var(--border);flex:1">
           ${teamCol(statsA, 'A')}
@@ -1088,88 +1265,126 @@ function renderHistory() {
     }).join('');
 
     return `<div style="margin-bottom:24px">
-      <p style="font-family:'Archivo Black',sans-serif;color:var(--green);margin-bottom:12px;font-size:0.92rem;letter-spacing:.3px">🏆 Stagione ${sy} <span style="font-family:'DM Sans',sans-serif;font-weight:400;color:var(--text-muted);font-size:0.8rem">— ${sm.length} partite</span></p>
+      <p style="font-family:'Archivo Black',sans-serif;color:var(--green);margin-bottom:12px;font-size:0.92rem;letter-spacing:.3px">🏆 Stagione ${sy} <span style="font-family:'DM Sans',sans-serif;font-weight:400;color:var(--text-muted);font-size:0.8rem">· ${nMatches(sm.length)}</span></p>
       ${statsHtml}
       <div class="mgrid">${cards}</div>
     </div>`;
   }).join('');
 }
 
-function editMatchDate(id) {
-  const d = loadData();
-  const m = d.matches.find(m => m.id === id);
-  if (!m) return;
-  const newDate = prompt('Nuova data (YYYY-MM-DD):', m.date);
-  if (!newDate || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
-  m.date = newDate;
-  saveData(d);
-  renderHistory();
+function editMatch(id) {
+  if (!isAdmin()) return;
+  const m = loadData().matches.find(x => x.id === id);
+  if (!m || !isMatchEditable(m)) return;
+  const pending = loadDraft();
+  if (pending && draftHasContent(pending) && pending.editId !== id &&
+      !confirm('C\'è una partita in lavorazione non salvata: aprendo questa modifica andrà persa. Continuare?')) return;
+  if (!pending || pending.editId !== id) {
+    CM = draftFromMatch(m);
+    persistDraft();
+  }
+  showTab('partita'); // initPartita riprende la bozza appena salvata
 }
 
-function deleteMatch(id) {
-  if (!confirm('Eliminare questa partita?')) return;
-  const d = loadData();
-  d.matches = d.matches.filter(m => m.id !== id);
-  saveData(d);
+async function editMatchDate(id) {
+  if (!isAdmin()) return;
+  const m = loadData().matches.find(x => x.id === id);
+  if (!m) return;
+  const newDate = prompt('Nuova data (AAAA-MM-GG):', m.date);
+  if (newDate === null || newDate.trim() === m.date) return;
+  if (!isValidDateString(newDate.trim())) { alert('Data non valida. Usa il formato AAAA-MM-GG, per esempio 2026-11-24.'); return; }
+  const ok = await applyChange(d => { d.matches.find(x => x.id === id).date = newDate.trim(); });
+  if (ok) renderHistory();
+}
+
+async function deleteMatch(id) {
+  if (!isAdmin()) return;
+  const m = loadData().matches.find(x => x.id === id);
+  if (!m) return;
+  const { sA, sB } = matchScore(m);
+  if (!confirm(`Eliminare la partita del ${fmtDate(m.date, { day: 'numeric', month: 'long', year: 'numeric' })} (${sA} – ${sB})?\n\nL'operazione non si può annullare dall'app.`)) return;
+  const ok = await applyChange(d => { d.matches = d.matches.filter(x => x.id !== id); });
+  if (!ok) return;
+  const pending = loadDraft(); // loadDraft scarta da sola una bozza che modificava la partita eliminata
+  if (!pending) clearDraft();
   renderHistory();
 }
 
 // ─── GIOCATORI ────────────────────────────────────────────────────────────────
 function renderPlayers() {
-  const { players } = loadData();
-  const c = document.getElementById('playersList');
+  const { players, matches } = loadData();
+  const c = $('playersList');
   if (!players.length) { c.innerHTML = '<p style="color:#aaa;text-align:center;padding:24px">Nessun giocatore.</p>'; return; }
-  c.innerHTML = players.map(p =>
-    `<div class="pli"><span style="font-weight:600">${p.name}</span>
-     <div style="display:flex;gap:6px">
-       <button class="btn btn-secondary btn-sm" onclick="renamePlayer('${p.id}')">Rinomina</button>
-       <button class="btn btn-danger btn-sm" onclick="removePlayer('${p.id}')">Rimuovi</button>
-     </div></div>`
-  ).join('');
+  const counts = appearanceCounts(matches);
+  const sorted = [...players].sort((a, b) => (a.inactive ? 1 : 0) - (b.inactive ? 1 : 0) || a.name.localeCompare(b.name, 'it'));
+  c.innerHTML = sorted.map(p => {
+    const n = counts[p.id] || 0;
+    return `<div class="pli${p.inactive ? ' inactive' : ''}">
+      <span><span style="font-weight:600">${p.name}</span>
+        <span style="font-size:0.72rem;color:var(--text-muted);margin-left:6px">${n} presenz${n === 1 ? 'a' : 'e'}</span>
+        ${p.inactive ? '<span class="tag">inattivo</span>' : ''}</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+        <button class="btn btn-secondary btn-sm" onclick="renamePlayer('${p.id}')">Rinomina</button>
+        <button class="btn btn-secondary btn-sm" onclick="togglePlayerActive('${p.id}')">${p.inactive ? 'Riattiva' : 'Archivia'}</button>
+        ${n === 0 ? `<button class="btn btn-danger btn-sm" onclick="removePlayer('${p.id}')">Rimuovi</button>` : ''}
+      </div></div>`;
+  }).join('');
 }
 
-function renamePlayer(id) {
-  const d = loadData();
-  const p = d.players.find(x => x.id === id);
+async function renamePlayer(id) {
+  const { players } = loadData();
+  const p = players.find(x => x.id === id);
   if (!p) return;
-  const newName = prompt(`Nuovo nome per ${p.name}:`, p.name);
-  if (!newName) return;
-  const trimmed = newName.trim();
-  if (!trimmed || trimmed === p.name) return;
-  if (d.players.some(x => x.id !== id && x.name.toLowerCase() === trimmed.toLowerCase())) {
-    alert('Esiste già un giocatore con questo nome.');
-    return;
-  }
-  p.name = trimmed;
-  saveData(d);
-  renderPlayers();
+  const input = prompt(`Nuovo nome per ${p.name}:`, p.name);
+  if (input === null) return;
+  const name = input.trim();
+  if (name === p.name) return;
+  const err = playerNameError(name, players, id);
+  if (err) { alert(err); return; }
+  const ok = await applyChange(d => { d.players.find(x => x.id === id).name = name; });
+  if (ok) renderPlayers();
 }
 
-function addPlayer() {
-  const input = document.getElementById('newPlayerName');
+async function addPlayer() {
+  const input = $('newPlayerName');
   const name = input.value.trim();
   if (!name) return;
-  const d = loadData();
-  if (d.players.some(p => p.name.toLowerCase() === name.toLowerCase())) { alert('Esiste già.'); return; }
-  d.players.push({ id: uid(), name });
-  saveData(d);
+  const err = playerNameError(name, loadData().players);
+  if (err) { alert(err); return; }
+  const ok = await applyChange(d => { d.players.push({ id: uid(), name }); });
+  if (!ok) return;
   input.value = '';
   renderPlayers();
 }
 
-function removePlayer(id) {
-  const d = loadData();
-  const p = d.players.find(x => x.id === id);
-  if (!confirm(`Rimuovere ${p?.name}?`)) return;
-  d.players = d.players.filter(x => x.id !== id);
-  saveData(d);
-  renderPlayers();
+// Un giocatore inattivo sparisce dalle scelte di Nuova partita e Team picker,
+// ma resta in classifica, storico e profili con tutte le sue partite.
+async function togglePlayerActive(id) {
+  const ok = await applyChange(d => {
+    const p = d.players.find(x => x.id === id);
+    if (!p) return false;
+    if (p.inactive) delete p.inactive; else p.inactive = true;
+  });
+  if (ok) renderPlayers();
+}
+
+// Si può rimuovere solo chi non ha mai giocato: togliere un giocatore con
+// partite lascerebbe lo storico pieno di "?" e falserebbe i risultati.
+async function removePlayer(id) {
+  const { players, matches } = loadData();
+  const p = players.find(x => x.id === id);
+  if (!p) return;
+  const n = appearanceCounts(matches)[id] || 0;
+  if (n > 0) { alert(`${p.name} ha ${nMatches(n)} in archivio e non può essere rimosso. Puoi archiviarlo: sparisce dalle scelte ma resta nello storico.`); return; }
+  if (!confirm(`Rimuovere ${p.name}?`)) return;
+  const ok = await applyChange(d => { d.players = d.players.filter(x => x.id !== id); });
+  if (ok) renderPlayers();
 }
 
 // ─── EXPORT ───────────────────────────────────────────────────────────────────
 function exportImage() {
-  const { players, matches, season } = loadData();
-  const rows = calculateStandings(players, matches, season);
+  // Esporta la classifica così com'è a schermo: stagione, filtro presenze e ordinamento.
+  const { rows, season } = visibleStandings();
   if (!rows.length) { alert('Nessun dato.'); return; }
 
   const CW = [128, 54, 36, 36, 36, 36, 36, 36, 36, 36, 62, 62, 62, 62, 62];
@@ -1223,8 +1438,9 @@ function exportImage() {
   cv.toBlob(blob => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `classifica_${season}_${new Date().toISOString().split('T')[0]}.png`;
+    a.download = `classifica_${season}_${localDateString(new Date())}.png`;
     a.click();
+    URL.revokeObjectURL(a.href);
   });
 }
 
@@ -1315,139 +1531,58 @@ function exportMatchImage(matchId) {
 }
 
 // ─── PROFILI ──────────────────────────────────────────────────────────────────
-function calcPlayerProfile(pid, matches, players) {
-  const getName = id => players.find(p => p.id === id)?.name || '?';
-  const topAll = obj => {
-    const entries = Object.entries(obj).sort((a, b) => b[1] - a[1]);
-    if (!entries.length) return null;
-    const maxVal = entries[0][1];
-    return entries.filter(([_, v]) => v === maxVal).map(([id, count]) => ({ id, name: getName(id), count }));
-  };
-
-  const keeperBeaten = {}, killers = {}, assistedTo = {}, assistFrom = {};
-  const comboWins = {}, comboLoss = {}, poliLoss = {};
-  const duoPairs = {}; // "pidA→pidB" => count (coppia gol+assist)
-
-  matches.forEach(m => {
-    if (!m.stats[pid]) return;
-    const myTeam   = m.stats[pid].team;
-    const myResult = m.stats[pid].result;
-
-    Object.entries(m.stats).forEach(([opid, ops]) => {
-      if (opid === pid) return;
-      if (ops.team === myTeam && myResult === 'W') comboWins[opid] = (comboWins[opid] || 0) + 1;
-      if (ops.team === myTeam && myResult === 'L') comboLoss[opid] = (comboLoss[opid] || 0) + 1;
-      if (ops.team !== myTeam && myResult === 'L') poliLoss[opid]  = (poliLoss[opid]  || 0) + 1;
-    });
-
-    if (!m.actions) return;
-    m.actions.forEach(a => {
-      if (a.type !== 'goal') return;
-      if (a.scorerId === pid && a.keeperId) keeperBeaten[a.keeperId] = (keeperBeaten[a.keeperId] || 0) + 1;
-      if (a.keeperId === pid && a.scorerId) killers[a.scorerId]      = (killers[a.scorerId]      || 0) + 1;
-      if (a.assistId === pid && a.scorerId) assistedTo[a.scorerId]   = (assistedTo[a.scorerId]   || 0) + 1;
-      if (a.scorerId === pid && a.assistId) assistFrom[a.assistId]   = (assistFrom[a.assistId]   || 0) + 1;
-      // Coppia d'oro: coinvolge pid come scorer o assister
-      if (a.scorerId === pid && a.assistId) {
-        const key = a.assistId;
-        duoPairs[key] = (duoPairs[key] || 0) + 1;
-      }
-      if (a.assistId === pid && a.scorerId) {
-        const key = a.scorerId;
-        duoPairs[key] = (duoPairs[key] || 0) + 1;
-      }
-    });
-  });
-
-  return {
-    keeperBeaten: topAll(keeperBeaten),
-    killer:       topAll(killers),
-    assistedTo:   topAll(assistedTo),
-    assistFrom:   topAll(assistFrom),
-    combo:        topAll(comboWins),
-    comboLoss:    topAll(comboLoss),
-    poli:         topAll(poliLoss),
-    duoPair:      topAll(duoPairs),
-  };
-}
-
-// Mini-classifica dei compagni: stesse metriche della classifica individuale,
-// ma calcolate solo sulle partite giocate INSIEME (stessa squadra) al giocatore pid.
-// Ordinata per numero di partite insieme (poi per punti).
-function calcTeammateStandings(pid, matches, players) {
-  const getName = id => players.find(p => p.id === id)?.name || '?';
-  const agg = {};
-  matches.forEach(m => {
-    const mine = m.stats && m.stats[pid];
-    if (!mine) return;
-    Object.entries(m.stats).forEach(([tid, ps]) => {
-      if (tid === pid || ps.team !== mine.team) return; // solo compagni di squadra
-      if (!agg[tid]) agg[tid] = { id: tid, name: getName(tid), points: 0, goals: 0, assists: 0, conceded: 0, ownGoals: 0, played: 0, wins: 0, draws: 0, losses: 0 };
-      const a = agg[tid];
-      a.played++;
-      a.points += PT.PRESENCE + ps.goals*PT.GOAL + ps.assists*PT.ASSIST +
-                  ps.conceded*PT.CONCEDED + ps.ownGoals*PT.OWN_GOAL +
-                  (ps.result==='W' ? PT.WIN/ps.teamSize : ps.result==='D' ? PT.DRAW/ps.teamSize : 0);
-      a.goals += ps.goals; a.assists += ps.assists; a.conceded += ps.conceded; a.ownGoals += ps.ownGoals;
-      if      (ps.result === 'W') a.wins++;
-      else if (ps.result === 'D') a.draws++;
-      else                        a.losses++;
-    });
-  });
-  return Object.values(agg).sort((a, b) => b.played - a.played || b.points - a.points);
-}
+function setProfileSeason(value) { VIEW.profileSeason = value === '' ? null : Number(value); renderProfiles(); }
 
 function renderProfiles(selectedPid) {
-  const { players, matches } = loadData();
-  const c = document.getElementById('profileContent');
+  const { players, matches, season } = loadData();
+  const c = $('profileContent');
   if (!players.length) { c.innerHTML = '<p style="color:#aaa;text-align:center;padding:28px">Nessun giocatore.</p>'; return; }
 
-  const pid = selectedPid || players[0].id;
-  const p   = players.find(x => x.id === pid);
+  if (selectedPid) VIEW.profilePid = selectedPid;
+  const p = players.find(x => x.id === VIEW.profilePid) || players[0];
+  const pid = p.id;
 
-  const allMatches = matches.filter(m => m.stats[pid]);
-  const played = allMatches.length;
-  const goals   = allMatches.reduce((s, m) => s + (m.stats[pid].goals   || 0), 0);
-  const assists = allMatches.reduce((s, m) => s + (m.stats[pid].assists || 0), 0);
-  const wins    = allMatches.filter(m => m.stats[pid].result === 'W').length;
+  // Stagione: tutte (default) o una sola. Il selettore compare solo se ce n'è più di una.
+  const seasons = seasonList(matches, season);
+  const scoped = matchesOfSeason(matches, VIEW.profileSeason);
+  const scopeLabel = VIEW.profileSeason == null ? 'tutte le stagioni' : `stagione ${VIEW.profileSeason}`;
+  const seasonPicker = seasons.length > 1 ? `
+    <div class="toolbar" style="margin-bottom:12px">
+      <label>Stagione
+        <select onchange="setProfileSeason(this.value)">
+          <option value=""${VIEW.profileSeason == null ? ' selected' : ''}>Tutte</option>
+          ${seasonOptionsHtml(seasons, VIEW.profileSeason, season)}
+        </select>
+      </label>
+    </div>` : '';
 
-  // Stats per partita (per record e aggregate)
-  const perMatch = allMatches.map(m => {
-    const ps = m.stats[pid];
-    const pts = PT.PRESENCE + ps.goals*PT.GOAL + ps.assists*PT.ASSIST +
-                ps.conceded*PT.CONCEDED + ps.ownGoals*PT.OWN_GOAL +
-                (ps.result==='W' ? PT.WIN/ps.teamSize : ps.result==='D' ? PT.DRAW/ps.teamSize : 0);
-    return { date: m.date, dateStr: new Date(m.date+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}),
-             goals: ps.goals, assists: ps.assists, conceded: ps.conceded, pts: Math.round(pts),
-             result: ps.result, team: ps.team };
-  });
-
-  const totalPts = perMatch.reduce((s, ms) => s + ms.pts, 0);
+  const log = playerMatchLog(pid, scoped).map(r => ({ ...r, pts: Math.round(r.points) }));
+  const played   = log.length;
+  const sum      = key => log.reduce((s, r) => s + r[key], 0);
+  const goals    = sum('goals'), assists = sum('assists');
+  const totalPts = Math.round(sum('points')); // si arrotonda il totale, come in classifica
+  const wins     = log.filter(r => r.result === 'W').length;
 
   // ── Record personali ──
-  const fmtDate = d => new Date(d+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short'});
   const findRecord = (arr, key, dir) => {
     if (!arr.length) return null;
-    const sorted = [...arr].sort((a,b) => dir === 'max' ? b[key]-a[key] : a[key]-b[key]);
+    const sorted = [...arr].sort((a, b) => dir === 'max' ? b[key] - a[key] : a[key] - b[key]);
     const best = sorted[0][key];
-    const tied = sorted.filter(x => x[key] === best);
-    return { value: best, dates: tied.map(x => fmtDate(x.date)) };
+    return { value: best, dates: sorted.filter(x => x[key] === best).map(x => fmtDate(x.date, { day: 'numeric', month: 'short' })) };
   };
-
-  const recGoals    = findRecord(perMatch, 'goals', 'max');
-  const recAssists  = findRecord(perMatch, 'assists', 'max');
-  const recConceded = findRecord(perMatch.filter(ms => ms.conceded > 0), 'conceded', 'max');
-  const bestMatch   = findRecord(perMatch, 'pts', 'max');
-  const worstMatch  = findRecord(perMatch, 'pts', 'min');
+  const recGoals    = findRecord(log, 'goals', 'max');
+  const recAssists  = findRecord(log, 'assists', 'max');
+  const recConceded = findRecord(log.filter(r => r.conceded > 0), 'conceded', 'max');
+  const bestMatch   = findRecord(log, 'pts', 'max');
+  const worstMatch  = findRecord(log, 'pts', 'min');
 
   // ── Stats aggregate ──
-  const hatTricks = perMatch.filter(ms => ms.goals >= 3).length;
-  const wMatches  = perMatch.filter(ms => ms.result === 'W');
-  const lMatches  = perMatch.filter(ms => ms.result === 'L');
-  const avgPtsW   = wMatches.length ? Math.round(wMatches.reduce((s, ms) => s + ms.pts, 0) / wMatches.length) : null;
-  const avgPtsL   = lMatches.length ? Math.round(lMatches.reduce((s, ms) => s + ms.pts, 0) / lMatches.length) : null;
+  const avgPts = rows => rows.length ? Math.round(rows.reduce((s, r) => s + r.points, 0) / rows.length) : null;
+  const avgPtsW = avgPts(log.filter(r => r.result === 'W'));
+  const avgPtsL = avgPts(log.filter(r => r.result === 'L'));
+  const hatTricks = log.filter(r => r.goals >= 3).length;
 
-  const prof = calcPlayerProfile(pid, matches, players);
+  const prof = calcPlayerProfile(pid, scoped, players);
 
   // ── Card helpers ──
   const relCard = (icon, title, desc, data) => {
@@ -1456,11 +1591,10 @@ function renderProfiles(selectedPid) {
       <span class="sc-value" style="color:#ccc">—</span>
       <span class="sc-sub" style="color:var(--text-muted)">dati insufficienti</span>
     </div>`;
-    const names = data.map(d => d.name).join(', ');
     const count = data[0].count;
     return `<div class="stat-card">
       <span class="sc-label">${title}</span><span class="sc-icon">${icon}</span>
-      <span class="sc-value">${names}</span>
+      <span class="sc-value">${data.map(d => d.name).join(', ')}</span>
       <span class="sc-sub">${count} volt${count === 1 ? 'a' : 'e'}</span>
       <span class="sc-sub" style="font-size:0.63rem;color:var(--text-muted);margin-top:2px">${desc}</span>
     </div>`;
@@ -1478,52 +1612,59 @@ function renderProfiles(selectedPid) {
     </div>`;
   };
 
-  const chips = players.map(pl =>
-    `<span class="chip ${pl.id === pid ? 'team-a' : ''}" style="cursor:pointer" onclick="renderProfiles('${pl.id}')">${pl.name}</span>`
+  const chips = [...players].sort((a, b) => (a.inactive ? 1 : 0) - (b.inactive ? 1 : 0)).map(pl =>
+    `<span class="chip ${pl.id === pid ? 'team-a' : ''}${pl.inactive ? ' inactive' : ''}" style="cursor:pointer" onclick="renderProfiles('${pl.id}')">${pl.name}</span>`
   ).join('');
 
-  // ── Classifica compagni (partite giocate insieme) ──
-  const mates = calcTeammateStandings(pid, matches, players);
-  const matesTable = mates.length ? `
+  // ── Frequenza: quante partite con ogni giocatore (insieme / contro) ──
+  // Insieme e Contro sono in % sulle partite in cui c'erano entrambi: dicono come
+  // venite distribuiti quando ci siete tutti e due, senza dipendere da chi viene più spesso.
+  // Il Totale è in % sulle partite del titolare del profilo: dice quanto spesso vi incrociate.
+  const freq = calcPlayFrequency(pid, scoped, players);
+  const freqCell = (n, base, withBar) => {
+    const pct = base ? Math.round(n / base * 100) : 0;
+    const bar = withBar ? `<span class="freq-bar"><span style="width:${pct}%"></span></span>` : '';
+    return `<td>${bar}<strong class="freq-n">${n}</strong><span class="freq-pct">${pct}%</span></td>`;
+  };
+  const freqTable = freq.rows.length ? `
     <div class="standings-wrap" style="margin-top:2px">
-      <table>
+      <table class="freq-table">
         <thead><tr>
-          <th>Compagno</th><th>Punti</th><th>G</th><th>A</th>
-          <th>-G</th><th>O</th><th>PG</th><th>W</th><th>D</th><th>L</th>
-          <th>Media P</th><th>Media G</th><th>Media A</th><th>Media G-</th><th>% Vitt</th>
+          <th>Giocatore</th><th>Insieme</th><th>Contro</th><th>Totale</th>
         </tr></thead>
-        <tbody>${mates.map(s => {
-          const pg = s.played;
-          return `<tr>
-            <td>${s.name}</td>
-            <td class="pts">${Math.round(s.points)}</td>
-            <td>${s.goals}</td><td>${s.assists}</td><td>${s.conceded}</td><td>${s.ownGoals}</td>
-            <td>${pg}</td><td>${s.wins}</td><td>${s.draws}</td><td>${s.losses}</td>
-            <td>${fmt2(s.points/pg)}</td>
-            <td>${fmt2(s.goals/pg)}</td>
-            <td>${fmt2(s.assists/pg)}</td>
-            <td>${fmt2(s.conceded/pg)}</td>
-            <td>${Math.round(s.wins/pg*100)}%</td>
-          </tr>`;
-        }).join('')}</tbody>
+        <tbody>${freq.rows.map(r => `<tr>
+          <td>${r.name}</td>
+          ${freqCell(r.together, r.shared, true)}
+          ${freqCell(r.against, r.shared, false)}
+          ${freqCell(r.shared, freq.played, false)}
+        </tr>`).join('')}</tbody>
       </table>
-    </div>` : '<p style="font-size:0.78rem;color:var(--text-muted)">Nessuna partita giocata insieme ad altri.</p>';
+    </div>` : '<p style="font-size:0.78rem;color:var(--text-muted)">Nessuna partita giocata con altri.</p>';
+
+  // ── Rendimento dei compagni (partite giocate insieme) ──
+  const mateSort = VIEW.sort.mates;
+  const mates = sortStandings(calcTeammateStandings(pid, scoped, players), mateSort.key, mateSort.dir);
+  const matesTable = mates.length
+    ? `<div class="standings-wrap" style="margin-top:2px">${standingsTableHtml(mates, 'mates', 'Compagno')}</div>`
+    : '<p style="font-size:0.78rem;color:var(--text-muted)">Nessuna partita giocata insieme ad altri.</p>';
 
   // ── Stats aggregate items ──
-  const statParts = [`${played} partite`, `${Math.round(totalPts)} pt`, `${goals} gol`, `${assists} assist`, `${played ? Math.round(wins/played*100) : 0}% vittorie`];
+  const statParts = [nMatches(played), `${totalPts} pt`, `${goals} gol`, `${assists} assist`, `${played ? Math.round(wins / played * 100) : 0}% vittorie`];
   if (avgPtsW !== null) statParts.push(`media V: ${avgPtsW} pt`);
   if (avgPtsL !== null) statParts.push(`media S: ${avgPtsL} pt`);
-  if (hatTricks > 0) statParts.push(`${hatTricks} tripletta${hatTricks > 1 ? 'e' : ''}`);
+  if (hatTricks > 0) statParts.push(`${hatTricks} triplett${hatTricks > 1 ? 'e' : 'a'}`);
 
+  const h3 = 'font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.7px;font-weight:700';
   c.innerHTML = `
     <div class="card" style="margin-bottom:12px">
       <div class="chips" style="margin-bottom:0">${chips}</div>
     </div>
     <div class="card">
-      <h2 style="margin-bottom:6px">${p.name}</h2>
-      <p style="font-size:0.75rem;color:var(--text-dim);margin-bottom:16px;line-height:1.6">${statParts.join(' <span style="color:var(--text-muted)">·</span> ')}</p>
+      <h2 style="margin-bottom:6px">${p.name}${p.inactive ? ' <span class="tag">inattivo</span>' : ''}</h2>
+      ${seasonPicker}
+      <p style="font-size:0.75rem;color:var(--text-dim);margin-bottom:16px;line-height:1.6">${statParts.join(' <span style="color:var(--text-muted)">·</span> ')}${seasons.length > 1 ? ` <span style="color:var(--text-muted)">(${scopeLabel})</span>` : ''}</p>
 
-      <h3 style="font-size:0.75rem;color:var(--text-muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.7px;font-weight:700">Relazioni</h3>
+      <h3 style="${h3};margin-bottom:8px">Relazioni</h3>
       <div class="sgrid sgrid-4" style="margin-bottom:16px">
         ${relCard('🧤', 'Vittima', 'Portiere a cui segni di più', prof.keeperBeaten)}
         ${relCard('⚔️', 'Killer', 'Chi ti segna di più in porta', prof.killer)}
@@ -1535,7 +1676,7 @@ function renderProfiles(selectedPid) {
         ${relCard('🔗', 'Coppia d\'oro', 'Gol+assist insieme', prof.duoPair)}
       </div>
 
-      <h3 style="font-size:0.75rem;color:var(--text-muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.7px;font-weight:700">Record personali</h3>
+      <h3 style="${h3};margin-bottom:8px">Record personali</h3>
       <div class="sgrid sgrid-5">
         ${recCard('⚽', 'Record gol', recGoals)}
         ${recCard('👟', 'Record assist', recAssists)}
@@ -1544,33 +1685,41 @@ function renderProfiles(selectedPid) {
         ${recCard('📉', 'Peggior partita', worstMatch)}
       </div>
 
-      <h3 style="font-size:0.75rem;color:var(--text-muted);margin:16px 0 8px;text-transform:uppercase;letter-spacing:.7px;font-weight:700">Con chi hai giocato</h3>
-      <p style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px">Rendimento dei compagni solo nelle partite giocate insieme a ${p.name} — stesse metriche della classifica, ordinate per partite insieme.</p>
+      <h3 style="${h3};margin:16px 0 8px">Con chi giochi di più</h3>
+      <p style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px">Insieme (stessa squadra) e Contro: numero di partite e percentuale sulle partite in cui eravate presenti entrambi. Totale: partite in comune, in percentuale sulle ${played} giocate da ${p.name}.</p>
+      ${freqTable}
+
+      <h3 style="${h3};margin:16px 0 8px">Rendimento dei compagni</h3>
+      <p style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px">Rendimento dei compagni solo nelle partite giocate insieme a ${p.name}: stesse metriche della classifica. Tocca un'intestazione per ordinare.</p>
       ${matesTable}
     </div>`;
 }
 
-// ─── BILANCIA SQUADRE ──────────────────────────────────────────────────────────
-let BM = { present: [] };
+// ─── TEAM PICKER ──────────────────────────────────────────────────────────────
+// La forza usata per bilanciare è l'impatto sul risultato (vedi impactRatings in
+// calcetto-core.js), mostrato come voto: 6 = neutro.
+let BM = { present: [], pool: [], picks: [], impact: {} };
 
 function initBalance() {
   const { players } = loadData();
   BM.present = BM.present.filter(id => players.some(p => p.id === id));
-  BM._pool = null;
+  BM.pool = []; BM.picks = [];
   renderBalanceChips();
-  document.getElementById('balanceResults').innerHTML = '';
+  $('balanceResults').innerHTML = '';
 }
 
 function renderBalanceChips() {
   const { players } = loadData();
-  const c = document.getElementById('balanceChips');
+  const c = $('balanceChips');
+  const { list, toggle } = chipPlayers('bilancia', BM.present);
+  $('balanceInactiveToggle').innerHTML = toggle;
   if (!players.length) { c.innerHTML = '<p style="color:var(--text-muted);font-size:0.82rem">Aggiungi giocatori prima.</p>'; return; }
-  c.innerHTML = players.map(p =>
-    `<div class="chip ${BM.present.includes(p.id) ? 'selected' : ''}" onclick="toggleBalance('${p.id}')">${p.name}</div>`
+  c.innerHTML = list.map(p =>
+    `<div class="chip ${BM.present.includes(p.id) ? 'selected' : ''}${p.inactive ? ' inactive' : ''}" onclick="toggleBalance('${p.id}')">${p.name}</div>`
   ).join('');
   const n = BM.present.length;
-  const fmt = n >= 2 ? `${Math.ceil(n/2)} vs ${Math.floor(n/2)}` : '';
-  document.getElementById('balanceCount').innerHTML = n
+  const fmt = n >= 2 ? `${Math.ceil(n / 2)} vs ${Math.floor(n / 2)}` : '';
+  $('balanceCount').innerHTML = n
     ? `<span style="font-weight:700;color:var(--green)">${n} presenti</span>` + (fmt ? `<span style="color:var(--text-dim);margin-left:8px;font-size:0.78rem">${fmt}</span>` : '')
     : '<span style="color:var(--text-muted)">Nessun presente selezionato</span>';
 }
@@ -1579,164 +1728,86 @@ function toggleBalance(pid) {
   BM.present = BM.present.includes(pid) ? BM.present.filter(x => x !== pid) : [...BM.present, pid];
   renderBalanceChips();
 }
-function balanceSelectAll() { BM.present = loadData().players.map(p => p.id); renderBalanceChips(); }
-function balanceClear()     { BM.present = []; renderBalanceChips(); document.getElementById('balanceResults').innerHTML = ''; }
-
-// Forza di ogni giocatore = media punti/partita nella stagione corrente,
-// corretta con shrinkage bayesiano verso la media di lega: chi ha poche
-// partite viene tirato verso la media generale (evita che 1-2 partite molto
-// alte gonfino la forza). Chi ne ha tante mantiene la sua media reale.
-// Chi non ha ancora giocato prende la media di lega (neutro).
-const STRENGTH_PRIOR = 3; // "partite fittizie" a media di lega: più alto = più prudente
-function playerStrengthMap() {
-  const { players, matches, season } = loadData();
-  const rows = calculateStandings(players, matches, season);
-  let totPts = 0, totGp = 0;
-  rows.forEach(r => { totPts += r.points; totGp += r.played; });
-  const avg = totGp ? totPts / totGp : 10;
-  const map = {};
-  rows.forEach(r => { map[r.id] = (r.points + STRENGTH_PRIOR * avg) / (r.played + STRENGTH_PRIOR); });
-  return { map, avg };
-}
-
-// Quante volte ogni coppia ha giocato nella STESSA squadra (tutte le stagioni).
-function teammatePairFreq(matches) {
-  const freq = {};
-  matches.forEach(m => {
-    if (!m.stats) return;
-    const byTeam = { A: [], B: [] };
-    Object.entries(m.stats).forEach(([pid, ps]) => { (byTeam[ps.team] || (byTeam[ps.team] = [])).push(pid); });
-    ['A', 'B'].forEach(t => {
-      const ids = byTeam[t] || [];
-      for (let i = 0; i < ids.length; i++)
-        for (let j = i + 1; j < ids.length; j++) {
-          const k = [ids[i], ids[j]].sort().join('|');
-          freq[k] = (freq[k] || 0) + 1;
-        }
-    });
-  });
-  return freq;
-}
-
-// Tutte le combinazioni di k elementi da arr.
-function combinations(arr, k) {
-  const res = [], idx = [], n = arr.length;
-  (function rec(start, depth) {
-    if (depth === k) { res.push(idx.map(i => arr[i])); return; }
-    for (let i = start; i <= n - (k - depth); i++) { idx.push(i); rec(i + 1, depth + 1); idx.pop(); }
-  })(0, 0);
-  return res;
-}
+function balanceSelectAll() { BM.present = loadData().players.filter(p => !p.inactive).map(p => p.id); renderBalanceChips(); }
+function balanceClear()     { BM.present = []; BM.pool = []; BM.picks = []; renderBalanceChips(); $('balanceResults').innerHTML = ''; }
 
 function generateBalanced() {
-  const { players, matches } = loadData();
-  const present = BM.present.slice();
-  const results = document.getElementById('balanceResults');
-  if (present.length < 2) { results.innerHTML = '<p style="color:var(--gold);font-size:0.85rem;padding:8px 0">Seleziona almeno 2 giocatori.</p>'; return; }
-  if (present.length > 20) { results.innerHTML = '<p style="color:var(--gold);font-size:0.85rem;padding:8px 0">Troppi giocatori (max 20).</p>'; return; }
-
-  const { map: strength, avg } = playerStrengthMap();
-  const freq = teammatePairFreq(matches);
-  const str = id => (id in strength ? strength[id] : avg);
-  const pairKey = (a, b) => [a, b].sort().join('|');
-  const teamNovelty = ids => {
-    let pen = 0, total = 0, novel = 0;
-    for (let i = 0; i < ids.length; i++)
-      for (let j = i + 1; j < ids.length; j++) {
-        const f = freq[pairKey(ids[i], ids[j])] || 0;
-        pen += f; total++; if (f === 0) novel++;
-      }
-    return { pen, total, novel };
-  };
-
-  const n = present.length;
-  const kA = Math.ceil(n / 2), kB = n - kA;
-  const idxCombos = combinations(present.map((_, i) => i), kA);
-
-  const cands = [];
-  const seen = new Set();
-  idxCombos.forEach(combo => {
-    const teamA = combo.map(i => present[i]);
-    const teamB = present.filter(id => !teamA.includes(id));
-    // Con squadre di pari dimensione ogni split compare due volte (A/B invertite): dedup.
-    if (kA === kB) {
-      const key = [teamA.slice().sort().join(','), teamB.slice().sort().join(',')].sort().join('||');
-      if (seen.has(key)) return;
-      seen.add(key);
-    }
-    const sA = teamA.reduce((s, id) => s + str(id), 0);
-    const sB = teamB.reduce((s, id) => s + str(id), 0);
-    const nA = teamNovelty(teamA), nB = teamNovelty(teamB);
-    cands.push({
-      teamA, teamB, sA, sB,
-      diff: Math.abs(sA - sB),
-      pen: nA.pen + nB.pen,
-      novel: nA.novel + nB.novel,
-      totalPairs: nA.total + nB.total,
-    });
-  });
-
-  // Pool "abbastanza equilibrato": entro una tolleranza dal miglior equilibrio.
-  const minDiff = Math.min(...cands.map(c => c.diff));
-  const tol = Math.max(1.5, avg * 0.12);
-  const pool = cands.filter(c => c.diff <= minDiff + tol);
-  BM._pool = pool;
+  const { matches, season } = loadData();
+  const results = $('balanceResults');
+  if (BM.present.length < 2)  { results.innerHTML = '<p style="color:var(--gold);font-size:0.85rem;padding:8px 0">Seleziona almeno 2 giocatori.</p>'; return; }
+  if (BM.present.length > 20) { results.innerHTML = '<p style="color:var(--gold);font-size:0.85rem;padding:8px 0">Troppi giocatori (max 20).</p>'; return; }
+  BM.impact = impactRatings(matches, season);
+  BM.pool = balancedSplits(BM.present.slice(), BM.impact, teammatePairFreq(matches));
   renderBalanceProposals();
 }
 
 function renderBalanceProposals() {
-  const pool = BM._pool || [];
-  const results = document.getElementById('balanceResults');
-  if (!pool.length) { results.innerHTML = ''; return; }
+  const results = $('balanceResults');
+  if (!BM.pool.length) { results.innerHTML = ''; return; }
+  BM.picks = pickProposals(BM.pool, 3, Math.random);
 
-  // Randomizza i pari-merito, poi ordina per: più coppie nuove, penalità minore, equilibrio migliore.
-  const shuffled = pool.map(c => ({ c, r: Math.random() }))
-    .sort((a, b) => a.r - b.r).map(x => x.c)
-    .sort((a, b) => b.novel - a.novel || a.pen - b.pen || a.diff - b.diff);
-
-  const picks = [], keys = new Set();
-  for (const c of shuffled) {
-    const key = c.teamA.slice().sort().join(',');
-    const keyMirror = c.teamB.slice().sort().join(',');
-    if (keys.has(key) || keys.has(keyMirror)) continue;
-    keys.add(key);
-    picks.push(c);
-    if (picks.length === 3) break;
-  }
-
-  const { players } = loadData();
-  const name = id => players.find(p => p.id === id)?.name || '?';
-  const { map: strength, avg } = playerStrengthMap();
-  const str = id => (id in strength ? strength[id] : avg);
+  const name = nameLookup(loadData().players);
+  const impact = id => BM.impact[id] || 0;
+  const vote = id => (id in BM.impact) ? fmt1(ratingFromImpact(BM.impact[id])) : 'N/D';
+  const teamVote = ids => fmt1(ratingFromImpact(ids.reduce((s, id) => s + impact(id), 0) / ids.length));
 
   const teamCol = (ids, label, color) => `
     <div style="flex:1;min-width:0">
       <p style="font-size:0.7rem;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:${color};margin-bottom:6px;border-bottom:1px solid var(--border);padding-bottom:3px">
-        ${label} <span style="float:right;color:var(--text-dim);font-weight:600">${fmt2(ids.reduce((s,id)=>s+str(id),0))}</span>
+        ${label} <span style="float:right;color:var(--text-dim);font-weight:600" title="Voto medio della squadra">${teamVote(ids)}</span>
       </p>
-      ${ids.slice().sort((a,b)=>str(b)-str(a)).map(id =>
+      ${ids.map(id =>
         `<p style="font-size:0.82rem;padding:2px 0;display:flex;justify-content:space-between;gap:8px;color:var(--text)">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${name(id)}</span>
-          <span style="color:var(--text-muted);font-size:0.72rem">${(id in strength) ? fmt2(strength[id]) : 'N/D'}</span>
+          <span style="color:var(--text-muted);font-size:0.72rem">${vote(id)}</span>
         </p>`).join('')}
     </div>`;
 
   results.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin:4px 0 10px">
-      <span style="font-size:0.8rem;color:var(--text-dim)">Forza = media pt/partita corretta per poche presenze · N/D = neutro</span>
-      <button class="btn btn-secondary btn-sm" onclick="renderBalanceProposals()">🎲 Rigenera</button>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:4px 0 10px">
+      <span style="font-size:0.76rem;color:var(--text-dim);line-height:1.5">Voto = impatto sul risultato: quanto cambia la differenza reti quando il giocatore è in squadra, a parità di compagni e avversari. 6 = neutro, N/D = mai giocato. Con poche presenze la stima resta prudente. La proposta consigliata è il miglior compromesso tra scarto previsto e distribuzione dei più forti tra le due squadre.</span>
+      <button class="btn btn-secondary btn-sm" style="flex-shrink:0" onclick="renderBalanceProposals()">🎲 Rigenera</button>
     </div>
-    ${picks.map((c, i) => `
+    ${BM.picks.map((c, i) => `
       <div class="card" style="margin-bottom:10px">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
-          <h2 style="margin:0">Proposta ${i + 1}</h2>
-          <span style="font-size:0.72rem;color:var(--text-dim)">Δ forza ${fmt2(c.diff)} · ${c.novel}/${c.totalPairs} coppie nuove</span>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <h2 style="margin:0">Proposta ${i + 1} <span style="font-family:'DM Sans',sans-serif;font-weight:400;color:var(--text-muted);font-size:0.74rem">${i === 0 ? 'consigliata' : 'alternativa'}</span></h2>
+          <span style="font-size:0.72rem;color:var(--text-dim)">scarto previsto ${fmt1(c.diff)} gol · ${c.novel}/${c.totalPairs} coppie nuove</span>
         </div>
         <div style="display:flex;gap:12px">
           ${teamCol(c.teamA, 'Squadra A', 'var(--blue)')}
           ${teamCol(c.teamB, 'Squadra B', 'var(--red)')}
         </div>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button class="btn btn-secondary btn-sm" onclick="copyProposal(${i})">📋 Copia per la chat</button>
+          ${isAdmin() ? `<button class="btn btn-secondary btn-sm" onclick="useProposal(${i})">⚽ Usa per la nuova partita</button>` : ''}
+        </div>
       </div>`).join('')}`;
+}
+
+async function copyProposal(i) {
+  const c = BM.picks[i];
+  if (!c) return;
+  const name = nameLookup(loadData().players);
+  const text = teamsShareText(c.teamA.map(name), c.teamB.map(name));
+  try {
+    await navigator.clipboard.writeText(text);
+    _flash('Squadre copiate ✓');
+  } catch {
+    prompt('Copia il testo qui sotto:', text); // browser senza accesso agli appunti
+  }
+}
+
+// Porta le squadre della proposta nel wizard Nuova partita.
+function useProposal(i) {
+  const c = BM.picks[i];
+  if (!c || !isAdmin()) return;
+  const pending = loadDraft();
+  if (pending && draftHasContent(pending) &&
+      !confirm('C\'è già una partita in lavorazione: usando queste squadre andrà persa. Continuare?')) return;
+  CM = { ...emptyDraft(), teamA: c.teamA.slice(), teamB: c.teamB.slice() };
+  persistDraft();
+  showTab('partita');
 }
 
 // ─── BACKUP ───────────────────────────────────────────────────────────────────
@@ -1745,37 +1816,45 @@ function exportJSON() {
   const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `calcetto_backup_${new Date().toISOString().split('T')[0]}.json`;
+  a.download = `calcetto_backup_${localDateString(new Date())}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
 
 function importJSON(event) {
-  const file = event.target.files[0];
+  const input = event.target;
+  const file = input.files[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = e => {
+  reader.onload = async e => {
+    input.value = '';
+    let d;
     try {
-      const d = JSON.parse(e.target.result);
-      if (!d.players || !d.matches || !d.season) throw new Error('Formato non valido');
-      if (!confirm(`Importare ${d.players.length} giocatori e ${d.matches.length} partite?\nI dati attuali verranno sostituiti.`)) return;
-      saveData(d);
-      renderStandings();
-      alert('Importazione completata ✓');
+      d = JSON.parse(e.target.result);
+      if (!d || !Array.isArray(d.players) || !Array.isArray(d.matches) || !d.season) throw new Error('Formato non valido');
     } catch (err) {
       alert('Errore: ' + err.message);
+      return;
     }
-    event.target.value = '';
+    const cur = loadData();
+    if (!confirm(`Importare ${d.players.length} giocatori e ${d.matches.length} partite?\n\nI dati attuali (${cur.players.length} giocatori, ${cur.matches.length} partite) verranno SOSTITUITI.`)) return;
+    // L'importazione sostituisce tutto: è l'unico caso in cui il server accetta
+    // che spariscano più partite o giocatori in un colpo solo.
+    const r = await saveData(d, { allowShrink: true });
+    if (!r.ok) { alert('⚠ Importazione non riuscita: i dati non sono cambiati.\n\n' + r.error); return; }
+    clearDraft();
+    VIEW.season = null;
+    renderPlayers();
+    alert('Importazione completata ✓');
   };
   reader.readAsText(file);
 }
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 _initData().then(() => {
-  document.getElementById('newPlayerName')?.addEventListener('keydown', e => { if(e.key==='Enter') addPlayer(); });
-  const md = document.getElementById('matchDate');
-  if (md) md.value = new Date().toISOString().split('T')[0];
-  renderStandings();
+  $('newPlayerName')?.addEventListener('keydown', e => { if (e.key === 'Enter') addPlayer(); });
+  _setAdminUI();
+  showTab('classifica');
 });
 </script>
 </body>

@@ -1,5 +1,9 @@
 {
   "name": "calcetto",
   "version": "1.0.0",
-  "private": true
+  "private": true,
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "dev": "node scripts/dev-server.mjs"
+  }
 }
