@@ -380,7 +380,8 @@ function calcTeammateStandings(pid, matches, players) {
 // Frequenza di gioco di pid con ogni altro giocatore:
 //   together = partite nella stessa squadra, against = partite da avversari,
 //   shared   = partite in cui erano presenti entrambi (together + against),
-//   togetherWins / againstWins = quante di quelle partite ha vinto pid.
+//   togetherWins / togetherLosses, againstWins / againstLosses = quante di quelle
+//   partite pid ha vinto e perso (il resto sono pareggi).
 // `played` è il totale delle partite giocate da pid.
 // Ordinata per partite insieme, poi contro, poi nome.
 function calcPlayFrequency(pid, matches, players) {
@@ -393,10 +394,11 @@ function calcPlayFrequency(pid, matches, players) {
     played++;
     Object.entries(m.stats).forEach(([oid, ps]) => {
       if (oid === pid) return;
-      if (!agg[oid]) agg[oid] = { id: oid, name: getName(oid), together: 0, against: 0, shared: 0, togetherWins: 0, againstWins: 0 };
-      const won = mine.result === 'W' ? 1 : 0;
-      if (ps.team === mine.team) { agg[oid].together++; agg[oid].togetherWins += won; }
-      else                       { agg[oid].against++;  agg[oid].againstWins += won; }
+      if (!agg[oid]) agg[oid] = { id: oid, name: getName(oid), together: 0, against: 0, shared: 0,
+                                  togetherWins: 0, togetherLosses: 0, againstWins: 0, againstLosses: 0 };
+      const won = mine.result === 'W' ? 1 : 0, lost = mine.result === 'L' ? 1 : 0;
+      if (ps.team === mine.team) { agg[oid].together++; agg[oid].togetherWins += won; agg[oid].togetherLosses += lost; }
+      else                       { agg[oid].against++;  agg[oid].againstWins += won;  agg[oid].againstLosses += lost; }
       agg[oid].shared++;
     });
   });

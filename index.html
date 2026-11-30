@@ -1783,14 +1783,18 @@ function renderProfiles(selectedPid) {
   // venite distribuiti quando ci siete tutti e due, senza dipendere da chi viene più spesso.
   // Il Totale è in % sulle partite del titolare del profilo: dice quanto spesso vi incrociate.
   const freq = calcPlayFrequency(pid, scoped, players);
-  // `wins` (facoltativo): quante di quelle n partite ha vinto il titolare del profilo.
-  const freqCell = (n, base, withBar, wins) => {
+  // `wins` e `losses` (facoltativi): quante di quelle n partite il titolare del profilo
+  // ha vinto e perso. Si mostra il bilancio vinte-pari-perse: verde se le vittorie
+  // superano le sconfitte, rosso se è il contrario, neutro se sono pari. Con il
+  // bilancio in chiaro il colore si spiega da solo (una percentuale come "47%"
+  // può essere verde o rossa a seconda dei pareggi, e confonde).
+  const freqCell = (n, base, withBar, wins, losses) => {
     const pct = base ? Math.round(n / base * 100) : 0;
     const bar = withBar ? `<span class="freq-bar"><span style="width:${pct}%"></span></span>` : '';
     let winLine = '';
     if (wins != null && n > 0) {
-      const winPct = Math.round(wins / n * 100);
-      winLine = `<span class="freq-sub${winPct >= 60 ? ' good' : winPct <= 40 ? ' bad' : ''}">vinte ${winPct}%</span>`;
+      const tone = wins > losses ? ' good' : losses > wins ? ' bad' : '';
+      winLine = `<span class="freq-sub${tone}" title="${wins} vinte, ${n - wins - losses} pari, ${losses} perse (${Math.round(wins / n * 100)}% di vittorie)">${wins}V ${n - wins - losses}P ${losses}S</span>`;
     }
     return `<td>${bar}<strong class="freq-n">${n}</strong><span class="freq-pct">${pct}%</span>${winLine}</td>`;
   };
@@ -1802,8 +1806,8 @@ function renderProfiles(selectedPid) {
         </tr></thead>
         <tbody>${freq.rows.map(r => `<tr>
           <td>${r.name}</td>
-          ${freqCell(r.together, r.shared, true, r.togetherWins)}
-          ${freqCell(r.against, r.shared, false, r.againstWins)}
+          ${freqCell(r.together, r.shared, true, r.togetherWins, r.togetherLosses)}
+          ${freqCell(r.against, r.shared, false, r.againstWins, r.againstLosses)}
           ${freqCell(r.shared, freq.played, false)}
         </tr>`).join('')}</tbody>
       </table>
@@ -1855,7 +1859,7 @@ function renderProfiles(selectedPid) {
       </div>
 
       <h3 style="${h3};margin:16px 0 8px">Con chi giochi di più</h3>
-      <p style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px">Insieme (stessa squadra) e Contro: numero di partite e percentuale sulle partite in cui eravate presenti entrambi. Sotto, quante di quelle partite ha vinto ${p.name}. Totale: partite in comune, in percentuale sulle ${played} giocate da ${p.name}.</p>
+      <p style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px">Insieme (stessa squadra) e Contro: numero di partite e percentuale sulle partite in cui eravate presenti entrambi. Sotto, il bilancio di ${p.name} in quelle partite (vinte, pari, perse): verde se le vittorie superano le sconfitte, rosso se è il contrario. Totale: partite in comune, in percentuale sulle ${played} giocate da ${p.name}.</p>
       ${freqTable}
 
       <h3 style="${h3};margin:16px 0 8px">Rendimento dei compagni</h3>

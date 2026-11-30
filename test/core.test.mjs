@@ -354,6 +354,12 @@ test('calcPlayFrequency: insieme, contro e presenze comuni', () => {
   assert.deepEqual([by.b.togetherWins, by.b.againstWins], [1, 0]);
   assert.deepEqual([by.c.togetherWins, by.c.againstWins], [0, 1]);
   assert.deepEqual([by.e.togetherWins, by.e.againstWins], [0, 0]);
+  assert.deepEqual([by.b.togetherLosses, by.b.againstLosses], [0, 0]); // con b: una vinta insieme, un pareggio contro
+  assert.deepEqual([by.e.togetherLosses, by.e.againstLosses], [0, 1]); // contro e: una sconfitta
+  rows.forEach(r => {
+    assert.ok(r.togetherWins + r.togetherLosses <= r.together);
+    assert.ok(r.againstWins + r.againstLosses <= r.against);
+  });
   assert.deepEqual([by.c.together, by.c.against, by.c.shared], [1, 1, 2]);
   assert.deepEqual([by.d.together, by.d.against, by.d.shared], [0, 2, 2]);
   assert.deepEqual([by.e.together, by.e.against, by.e.shared], [0, 1, 1]);
