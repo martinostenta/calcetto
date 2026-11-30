@@ -55,8 +55,11 @@ function seasonList(matches, currentSeason) {
 function byDateAsc(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }
 
 // ─── CLASSIFICA ───────────────────────────────────────────────────────────────
+const FORM_LENGTH = 5; // quante partite recenti mostra la "forma"
+
+// mvps = volte MVP; form = ultimi risultati ('W'/'D'/'L'), dal più vecchio al più recente.
 function emptyStanding(id, name) {
-  return { id, name, points: 0, goals: 0, assists: 0, conceded: 0, ownGoals: 0, played: 0, wins: 0, draws: 0, losses: 0 };
+  return { id, name, points: 0, goals: 0, assists: 0, conceded: 0, ownGoals: 0, played: 0, wins: 0, draws: 0, losses: 0, mvps: 0, form: [] };
 }
 
 function addToStanding(row, ps) {
@@ -69,6 +72,8 @@ function addToStanding(row, ps) {
   if      (ps.result === 'W') row.wins++;
   else if (ps.result === 'D') row.draws++;
   else                        row.losses++;
+  row.form.push(ps.result);
+  if (row.form.length > FORM_LENGTH) row.form.shift();
 }
 
 // Classifica della stagione (null = tutte). I punti restano non arrotondati:
@@ -76,10 +81,24 @@ function addToStanding(row, ps) {
 function calculateStandings(players, matches, season) {
   const s = {};
   players.forEach(p => { s[p.id] = emptyStanding(p.id, p.name); });
-  matchesOfSeason(matches, season).forEach(m => {
+  matchesOfSeason(matches, season).slice().sort(byDateAsc).forEach(m => {
     Object.entries(m.stats || {}).forEach(([pid, ps]) => { if (s[pid]) addToStanding(s[pid], ps); });
+    matchMvp(m).mvpIds.forEach(pid => { if (s[pid]) s[pid].mvps++; });
   });
   return Object.values(s).filter(p => p.played > 0).sort((a, b) => b.points - a.points);
+}
+
+// Di quante posizioni è salito (+) o sceso (-) ogni giocatore con l'ultima partita
+// della stagione, nella classifica per punti. Chi è entrato in classifica proprio
+// con l'ultima partita non compare.
+function rankChanges(players, matches, season) {
+  const sm = matchesOfSeason(matches, season).slice().sort(byDateAsc);
+  if (sm.length < 2) return {};
+  const before = {};
+  calculateStandings(players, sm.slice(0, -1), null).forEach((r, i) => { before[r.id] = i + 1; });
+  const out = {};
+  calculateStandings(players, sm, null).forEach((r, i) => { if (r.id in before) out[r.id] = before[r.id] - (i + 1); });
+  return out;
 }
 
 // Valore di ogni colonna ordinabile (classifica e tabella compagni).
@@ -94,6 +113,7 @@ const STANDING_VALUE = {
   wins:        r => r.wins,
   draws:       r => r.draws,
   losses:      r => r.losses,
+  mvps:        r => r.mvps,
   avgPoints:   r => r.played ? r.points / r.played : 0,
   avgGoals:    r => r.played ? r.goals / r.played : 0,
   avgAssists:  r => r.played ? r.assists / r.played : 0,
@@ -138,11 +158,12 @@ function currentStreak(resultsNewestFirst) {
 }
 
 // Statistiche di stagione mostrate nello Storico. Le classifiche dei giocatori
-// (gol, assist, portiere, serie) considerano solo chi ha giocato almeno
+// (gol, assist, MVP, serie) considerano solo chi ha giocato almeno
 // `minSharePct`% delle partite della stagione: altrimenti chi viene due volte
-// e vince risulta "in forma" o miglior portiere.
-//   byGoals / byAssists: dal migliore
-//   byKeeper: meno gol subiti a partita, tra chi ne ha subito almeno uno
+// e vince risulta "in forma".
+// Non c'è un "miglior portiere": in porta si ruota e non si sa per quanto tempo,
+// quindi i gol subiti a partita misurano soprattutto chi in porta ci sta poco.
+//   byGoals / byAssists / byMvp: dal migliore (byMvp solo chi è stato MVP almeno una volta)
 //   hot / cold: serie in corso di almeno 2 vittorie / 2 sconfitte
 //   wildest: la partita con più gol (autogol compresi)
 function seasonHighlights(players, seasonMatches, minSharePct) {
@@ -152,7 +173,7 @@ function seasonHighlights(players, seasonMatches, minSharePct) {
   const newestFirst = seasonMatches.slice().sort(byDateAsc).reverse();
 
   const agg = {};
-  players.forEach(p => { agg[p.id] = { id: p.id, name: p.name, goals: 0, assists: 0, conceded: 0, played: 0, results: [] }; });
+  players.forEach(p => { agg[p.id] = { id: p.id, name: p.name, goals: 0, assists: 0, mvps: 0, played: 0, results: [] }; });
   let wildest = null;
   newestFirst.forEach(m => {
     Object.entries(m.stats || {}).forEach(([pid, ps]) => {
@@ -161,9 +182,9 @@ function seasonHighlights(players, seasonMatches, minSharePct) {
       a.played++;
       a.goals    += ps.goals || 0;
       a.assists  += ps.assists || 0;
-      a.conceded += ps.conceded || 0;
       a.results.push(ps.result);
     });
+    matchMvp(m).mvpIds.forEach(pid => { if (agg[pid]) agg[pid].mvps++; });
     const { sA, sB } = matchScore(m);
     if (!wildest || sA + sB > wildest.goals) wildest = { match: m, goals: sA + sB, sA, sB };
   });
@@ -177,11 +198,101 @@ function seasonHighlights(players, seasonMatches, minSharePct) {
     total, minPlayed, minSharePct: pct, eligibleCount: eligible.length,
     byGoals:   eligible.slice().sort((a, b) => b.goals - a.goals || byName(a, b)),
     byAssists: eligible.slice().sort((a, b) => b.assists - a.assists || byName(a, b)),
-    byKeeper:  eligible.filter(p => p.conceded > 0 && p.played >= 2).sort((a, b) => a.conceded / a.played - b.conceded / b.played || byName(a, b)),
+    byMvp:     eligible.filter(p => p.mvps > 0).sort((a, b) => b.mvps - a.mvps || byName(a, b)),
     hot:       eligible.filter(p => p.streak >= 2).sort((a, b) => b.streak - a.streak || byName(a, b)),
     cold:      eligible.filter(p => p.streak <= -2).sort((a, b) => a.streak - b.streak || byName(a, b)),
     wildest,
   };
+}
+
+// Serie di vittorie più lunga dentro una lista di risultati in ordine di tempo.
+function longestWinStreak(results) {
+  let best = 0, run = 0;
+  results.forEach(r => { run = r === 'W' ? run + 1 : 0; if (run > best) best = run; });
+  return best;
+}
+
+const RECAP_PAIR_MIN_SHARE_PCT = 10; // partite insieme minime per la "coppia più vincente"
+
+// Dati per il riepilogo di fine stagione. I premi individuali seguono la stessa
+// soglia di presenze dello Storico (vedi seasonHighlights); ogni voce è null se
+// non c'è nessuno che la meriti.
+function seasonRecap(players, seasonMatches) {
+  const hl = seasonHighlights(players, seasonMatches);
+  const sorted = seasonMatches.slice().sort(byDateAsc);
+  const standings = calculateStandings(players, sorted, null);
+  const eligible = standings.filter(r => r.played >= hl.minPlayed);
+  const getName = nameLookup(players);
+  const first = list => (list.length ? list[0] : null);
+
+  // Coppia più vincente: % di vittorie nelle partite giocate insieme.
+  const pairs = {};
+  const results = {};   // risultati per giocatore, in ordine di tempo
+  let goals = 0, bestGame = null;
+  sorted.forEach(m => {
+    const { sA, sB } = matchScore(m);
+    goals += sA + sB;
+    const byTeam = { A: [], B: [] };
+    Object.entries(m.stats || {}).forEach(([pid, ps]) => {
+      (byTeam[ps.team] || (byTeam[ps.team] = [])).push(pid);
+      (results[pid] || (results[pid] = [])).push(ps.result);
+      if (!bestGame || (ps.goals || 0) > bestGame.goals) bestGame = { id: pid, name: getName(pid), goals: ps.goals || 0, date: m.date };
+    });
+    Object.entries(byTeam).forEach(([team, ids]) => {
+      const won = (team === 'A' ? sA > sB : sB > sA) ? 1 : 0;
+      for (let i = 0; i < ids.length; i++)
+        for (let j = i + 1; j < ids.length; j++) {
+          const k = pairKey(ids[i], ids[j]);
+          const p = pairs[k] || (pairs[k] = { a: ids[i], b: ids[j], together: 0, wins: 0 });
+          p.together++; p.wins += won;
+        }
+    });
+  });
+  const pairMin = Math.max(3, Math.ceil(sorted.length * RECAP_PAIR_MIN_SHARE_PCT / 100));
+  const bestPair = first(Object.values(pairs).filter(p => p.together >= pairMin)
+    .sort((x, y) => y.wins / y.together - x.wins / x.together || y.together - x.together)
+    .map(p => ({ names: [getName(p.a), getName(p.b)], together: p.together, wins: p.wins })));
+
+  const streak = first(standings.map(r => ({ name: r.name, length: longestWinStreak(results[r.id] || []) }))
+    .filter(x => x.length >= 2).sort((x, y) => y.length - x.length || x.name.localeCompare(y.name, 'it')));
+
+  return {
+    matches: sorted.length, players: standings.length, goals,
+    minPlayed: hl.minPlayed, minSharePct: hl.minSharePct,
+    podium: standings.slice(0, 3),
+    topScorer: first(hl.byGoals.filter(p => p.goals > 0)),
+    topAssist: first(hl.byAssists.filter(p => p.assists > 0)),
+    topMvp: first(hl.byMvp),
+    bestAverage: first(eligible.slice().sort((a, b) => b.points / b.played - a.points / a.played)),
+    mostPresent: first(standings.slice().sort((a, b) => b.played - a.played || b.points - a.points)),
+    bestPair, pairMin,
+    longestWinStreak: streak,
+    bestGame: bestGame && bestGame.goals > 0 ? bestGame : null,
+    wildest: hl.wildest,
+  };
+}
+
+// Testo di riepilogo di una partita, da incollare in chat. `dateLabel` è la data
+// già formattata; `top` sono le prime righe della classifica da citare in fondo.
+function matchRecapText(m, players, dateLabel, top) {
+  const getName = nameLookup(players);
+  const { sA, sB } = matchScore(m);
+  const { mvpIds } = matchMvp(m);
+  const roster = team => Object.entries(m.stats).filter(([, ps]) => ps.team === team)
+    .sort((a, b) => (b[1].goals || 0) - (a[1].goals || 0))
+    .map(([pid, ps]) => getName(pid) + (ps.goals ? ` (${ps.goals})` : '')).join(', ');
+  const ownGoals = Object.entries(m.stats).filter(([, ps]) => ps.ownGoals > 0).map(([pid]) => getName(pid));
+  const lines = [
+    `⚽ Calcetto ${dateLabel}`,
+    `Squadra A ${sA} - ${sB} Squadra B`,
+    '',
+    `Squadra A: ${roster('A')}`,
+    `Squadra B: ${roster('B')}`,
+    `MVP: ${mvpIds.map(getName).join(', ')}`,
+  ];
+  if (ownGoals.length) lines.push(`Autogol: ${ownGoals.join(', ')}`);
+  if (top && top.length) lines.push('', 'Classifica: ' + top.map((r, i) => `${i + 1}. ${r.name} ${Math.round(r.points)}`).join(' · '));
+  return lines.join('\n');
 }
 
 // ─── PROFILI ──────────────────────────────────────────────────────────────────
@@ -196,7 +307,8 @@ function playerMatchLog(pid, matches) {
   return matches.filter(m => m.stats && m.stats[pid]).sort(byDateAsc).map(m => {
     const ps = m.stats[pid];
     return { date: m.date, goals: ps.goals || 0, assists: ps.assists || 0, conceded: ps.conceded || 0,
-             ownGoals: ps.ownGoals || 0, points: matchPoints(ps), result: ps.result, team: ps.team };
+             ownGoals: ps.ownGoals || 0, points: matchPoints(ps), result: ps.result, team: ps.team,
+             mvp: matchMvp(m).mvpIds.includes(pid) };
   });
 }
 
@@ -253,7 +365,7 @@ function calcPlayerProfile(pid, matches, players) {
 function calcTeammateStandings(pid, matches, players) {
   const getName = nameLookup(players);
   const agg = {};
-  matches.forEach(m => {
+  matches.slice().sort(byDateAsc).forEach(m => {
     const mine = m.stats && m.stats[pid];
     if (!mine) return;
     Object.entries(m.stats).forEach(([tid, ps]) => {
@@ -267,7 +379,8 @@ function calcTeammateStandings(pid, matches, players) {
 
 // Frequenza di gioco di pid con ogni altro giocatore:
 //   together = partite nella stessa squadra, against = partite da avversari,
-//   shared   = partite in cui erano presenti entrambi (together + against).
+//   shared   = partite in cui erano presenti entrambi (together + against),
+//   togetherWins / againstWins = quante di quelle partite ha vinto pid.
 // `played` è il totale delle partite giocate da pid.
 // Ordinata per partite insieme, poi contro, poi nome.
 function calcPlayFrequency(pid, matches, players) {
@@ -280,9 +393,10 @@ function calcPlayFrequency(pid, matches, players) {
     played++;
     Object.entries(m.stats).forEach(([oid, ps]) => {
       if (oid === pid) return;
-      if (!agg[oid]) agg[oid] = { id: oid, name: getName(oid), together: 0, against: 0, shared: 0 };
-      if (ps.team === mine.team) agg[oid].together++;
-      else                       agg[oid].against++;
+      if (!agg[oid]) agg[oid] = { id: oid, name: getName(oid), together: 0, against: 0, shared: 0, togetherWins: 0, againstWins: 0 };
+      const won = mine.result === 'W' ? 1 : 0;
+      if (ps.team === mine.team) { agg[oid].together++; agg[oid].togetherWins += won; }
+      else                       { agg[oid].against++;  agg[oid].againstWins += won; }
       agg[oid].shared++;
     });
   });
@@ -366,6 +480,36 @@ function solveLinearSystem(A, b) {
     x[i] = s / M[i][i];
   }
   return x;
+}
+
+const PREDICTION_MIN_PRIOR = 10; // partite precedenti necessarie per azzardare un pronostico
+
+// Pagella dei pronostici: per ogni partita, cosa avrebbe previsto l'indice di
+// impatto calcolato SOLO sulle partite precedenti, e com'è finita davvero.
+//   predicted / actual = differenza reti prevista / reale, dal punto di vista della squadra A
+//   hit = true/false se il favorito ha vinto o perso; null se la partita è finita pari
+// Le prime `minPrior` partite non hanno pronostico: non c'erano ancora abbastanza dati.
+function predictionLog(matches, minPrior) {
+  const min = minPrior == null ? PREDICTION_MIN_PRIOR : minPrior;
+  const sorted = matches.slice().sort(byDateAsc);
+  const log = [];
+  for (let i = min; i < sorted.length; i++) {
+    const m = sorted[i];
+    const ratings = impactRatings(sorted.slice(0, i), m.season);
+    let predicted = 0;
+    Object.entries(m.stats || {}).forEach(([pid, ps]) => { predicted += (ps.team === 'A' ? 1 : -1) * (ratings[pid] || 0); });
+    const { sA, sB } = matchScore(m);
+    const actual = sA - sB;
+    const hit = actual === 0 || predicted === 0 ? null : (predicted > 0) === (actual > 0);
+    log.push({ id: m.id, date: m.date, predicted, actual, hit });
+  }
+  return log;
+}
+
+function predictionSummary(log) {
+  const hits = log.filter(x => x.hit === true).length;
+  const misses = log.filter(x => x.hit === false).length;
+  return { hits, misses, decided: hits + misses, undecided: log.length - hits - misses };
 }
 
 // Voto con cui mostrare l'impatto (6 = neutro, come in pagella).
@@ -605,7 +749,9 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     PT, IMPACT_RIDGE, PREV_SEASON_WEIGHT, RATING_BASE, PLAYER_NAME_MAX, STANDING_VALUE,
     matchPoints, matchScore, matchMvp, matchesOfSeason, seasonList, byDateAsc,
-    calculateStandings, sortStandings, cumulativePoints, HIGHLIGHT_MIN_SHARE_PCT, currentStreak, seasonHighlights,
+    calculateStandings, rankChanges, sortStandings, cumulativePoints, FORM_LENGTH,
+    HIGHLIGHT_MIN_SHARE_PCT, currentStreak, seasonHighlights, longestWinStreak, seasonRecap, matchRecapText,
+    PREDICTION_MIN_PRIOR, predictionLog, predictionSummary,
     playerMatchLog, calcPlayerProfile, calcTeammateStandings, calcPlayFrequency, appearanceCounts,
     impactRatings, solveLinearSystem, ratingFromImpact, pairKey, sameTeamChance, pairHistory, combinations,
     balancedSplits, pickProposals, proposalPairNotes, teamsShareText,

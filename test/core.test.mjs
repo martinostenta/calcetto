@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import core from '../calcetto-core.js';
 
 const {
-  PT, matchPoints, matchScore, matchMvp, seasonList, calculateStandings, sortStandings,
+  PT, matchPoints, matchScore, matchMvp, seasonList, calculateStandings, rankChanges, sortStandings,
+  longestWinStreak, seasonRecap, matchRecapText, predictionLog, predictionSummary,
   cumulativePoints, currentStreak, seasonHighlights, playerMatchLog, calcPlayerProfile, calcTeammateStandings, calcPlayFrequency,
   appearanceCounts, impactRatings, solveLinearSystem, ratingFromImpact, sameTeamChance, pairHistory, combinations,
   balancedSplits, pickProposals, proposalPairNotes, teamsShareText,
@@ -171,14 +172,17 @@ test('seasonHighlights: chi è sotto soglia non entra in nessuna classifica', ()
   // ospite ha 9 gol in una partita, ma una sola presenza: il capocannoniere è fisso con 10
   assert.equal(hl.byGoals[0].id, 'fisso');
   assert.equal(hl.byGoals[0].goals, 10);
-  [hl.byGoals, hl.byAssists, hl.byKeeper, hl.hot, hl.cold].forEach(list => assert.equal(list.some(p => p.id === 'ospite'), false));
+  [hl.byGoals, hl.byAssists, hl.byMvp, hl.hot, hl.cold].forEach(list => assert.equal(list.some(p => p.id === 'ospite'), false));
   // raro è esattamente in soglia (2 su 10) e quindi conta
   assert.equal(hl.byAssists[0].id, 'raro');
 });
 
-test('seasonHighlights: portiere, serie e partita con più gol', () => {
+test('seasonHighlights: MVP, serie e partita con più gol', () => {
   const hl = seasonHighlights(highlightPlayers, highlightSeason());
-  assert.deepEqual(hl.byKeeper.map(p => p.id), ['muro', 'fisso']); // 1 subito in 10 contro 10 in 10
+  assert.equal('byKeeper' in hl, false); // il miglior portiere non è misurabile: si ruota in porta
+  // fisso è MVP nelle 6 partite vinte senza ospite, muro nelle ultime 3 (vince da solo: bonus intero,
+  // mentre raro lo divide per due). Nella partita 5 l'MVP è ospite, che è sotto soglia e non compare.
+  assert.deepEqual(hl.byMvp.map(p => [p.id, p.mvps]), [['fisso', 6], ['muro', 3]]);
   assert.deepEqual(hl.hot.map(p => [p.id, p.streak]), [['muro', 3], ['raro', 2]]);
   assert.deepEqual(hl.cold.map(p => [p.id, p.streak]), [['fisso', -3]]);
   assert.equal(hl.wildest.match.id, 'h5');
@@ -199,11 +203,146 @@ test('seasonHighlights: la partita con più gol conta anche gli autogol', () => 
   assert.equal(seasonHighlights(players, []).wildest, null);
 });
 
+test('calculateStandings: forma (ultime 5, in ordine di data) e numero di MVP', () => {
+  const game = (n, result, goals) => ({ id: 'f' + n, date: `2026-02-${String(n).padStart(2, '0')}`, season: 2026,
+    stats: { a: stat('A', result, 1, { goals }), b: stat('B', result === 'W' ? 'L' : result === 'L' ? 'W' : 'D', 1) } });
+  const ms = [game(1, 'W', 1), game(2, 'L', 0), game(3, 'D', 0), game(4, 'W', 2), game(5, 'W', 1), game(6, 'L', 0), game(7, 'W', 3)];
+  const shuffled = [ms[4], ms[0], ms[6], ms[2], ms[1], ms[5], ms[3]]; // l'ordine nel file non conta
+  const rows = calculateStandings(players, shuffled, 2026);
+  const a = rows.find(r => r.id === 'a'), b = rows.find(r => r.id === 'b');
+  assert.deepEqual(a.form, ['D', 'W', 'W', 'L', 'W']);
+  assert.deepEqual(b.form, ['D', 'L', 'L', 'W', 'L']);
+  assert.equal(a.mvps, 5);                       // le quattro vinte più il pareggio
+  assert.equal(b.mvps, 3);                       // le due vinte da b più il pareggio
+  assert.equal(a.mvps + b.mvps, 7 + 1);          // nel pareggio sono MVP entrambi
+  assert.equal(sortStandings(rows, 'mvps', -1)[0].id, 'a');
+});
+
+test('rankChanges: posizioni guadagnate o perse con l\'ultima partita', () => {
+  // Prima dell'ultima partita: a 1°, b 2°, c 3°. Nell'ultima c vince largo e scavalca tutti; d debutta.
+  const ms = [
+    { id: 'r1', date: '2026-04-01', season: 2026, stats: { a: stat('A', 'W', 1, { goals: 3 }), b: stat('B', 'L', 1, { goals: 1 }) } },
+    { id: 'r2', date: '2026-04-08', season: 2026, stats: { c: stat('A', 'D', 1), b: stat('B', 'D', 1) } },
+    { id: 'r3', date: '2026-04-15', season: 2026, stats: { c: stat('A', 'W', 1, { goals: 9 }), d: stat('B', 'L', 1) } },
+  ];
+  assert.deepEqual(calculateStandings(players, ms.slice(0, 2), 2026).map(r => r.id), ['a', 'b', 'c']);
+  assert.deepEqual(calculateStandings(players, ms, 2026).map(r => r.id), ['c', 'a', 'b', 'd']);
+  assert.deepEqual(rankChanges(players, ms, 2026), { c: 2, a: -1, b: -1 }); // d è nuovo: nessuna variazione
+  assert.deepEqual(rankChanges(players, ms.slice(0, 1), 2026), {});          // una sola partita
+  assert.deepEqual(rankChanges(players, ms, 2025), {});                      // stagione senza partite
+});
+
+test('longestWinStreak', () => {
+  assert.equal(longestWinStreak(['W', 'W', 'L', 'W', 'W', 'W', 'D']), 3);
+  assert.equal(longestWinStreak(['L', 'D']), 0);
+  assert.equal(longestWinStreak([]), 0);
+});
+
+test('seasonRecap: totali, podio e premi', () => {
+  const ms = highlightSeason();
+  const recap = seasonRecap(highlightPlayers, ms);
+  assert.equal(recap.matches, 10);
+  assert.equal(recap.players, 4);
+  assert.equal(recap.goals, 10 + 9);                 // 1 a partita di fisso più i 9 dell'ospite
+  assert.equal(recap.podium.length, 3);
+  assert.equal(recap.podium[0].id, 'fisso');
+  assert.equal(recap.topScorer.id, 'fisso');         // l'ospite ne ha 9 ma è sotto soglia
+  assert.equal(recap.topAssist.id, 'raro');
+  assert.equal(recap.topMvp.id, 'fisso');
+  assert.equal(recap.mostPresent.played, 10);
+  assert.deepEqual(recap.longestWinStreak, { name: 'fisso', length: 7 });
+  assert.deepEqual([recap.bestGame.id, recap.bestGame.goals, recap.bestGame.date], ['ospite', 9, '2026-03-05']); // il record vale per chiunque
+  assert.equal(recap.wildest.match.id, 'h5');
+  assert.equal(recap.pairMin, 3);
+  assert.equal(recap.bestPair, null);                // nessuna coppia ha giocato insieme almeno 3 volte
+});
+
+test('seasonRecap: coppia più vincente tra chi ha giocato abbastanza insieme', () => {
+  const duo = (n, teamA, teamB, aWins) => {
+    const stats = {};
+    teamA.forEach(p => { stats[p] = stat('A', aWins ? 'W' : 'L', teamA.length, { goals: aWins ? 1 : 0 }); });
+    teamB.forEach(p => { stats[p] = stat('B', aWins ? 'L' : 'W', teamB.length, { goals: aWins ? 0 : 1 }); });
+    return { id: 'd' + n, date: `2026-05-${String(n).padStart(2, '0')}`, season: 2026, stats };
+  };
+  // a+b insieme 4 volte, 3 vinte; c+d insieme 4 volte, 1 vinta; a+c una volta sola (vinta): non conta.
+  const ms = [duo(1, ['a', 'b'], ['c', 'd'], true), duo(2, ['a', 'b'], ['c', 'd'], true), duo(3, ['a', 'b'], ['c', 'd'], true),
+              duo(4, ['a', 'b'], ['c', 'd'], false), duo(5, ['a', 'c'], ['b', 'd'], true)];
+  const recap = seasonRecap(players, ms);
+  assert.deepEqual(recap.bestPair, { names: ['A', 'B'], together: 4, wins: 3 });
+});
+
+test('seasonRecap: stagione vuota', () => {
+  const recap = seasonRecap(players, []);
+  assert.equal(recap.matches, 0);
+  assert.deepEqual(recap.podium, []);
+  ['topScorer', 'topAssist', 'topMvp', 'bestAverage', 'mostPresent', 'bestPair', 'longestWinStreak', 'bestGame', 'wildest']
+    .forEach(key => assert.equal(recap[key], null, key));
+});
+
+test('matchRecapText: risultato, marcatori, MVP, autogol e classifica', () => {
+  const text = matchRecapText(m2, players, '17 gennaio 2026', [{ name: 'A', points: 61.4 }, { name: 'B', points: 40 }]);
+  assert.equal(text, [
+    '⚽ Calcetto 17 gennaio 2026',
+    'Squadra A 1 - 1 Squadra B',
+    '',
+    'Squadra A: A, C',
+    'Squadra B: B (1), D',
+    'MVP: B',
+    'Autogol: D',
+    '',
+    'Classifica: 1. A 61 · 2. B 40',
+  ].join('\n'));
+  const noExtras = matchRecapText(m1, players, '10 gennaio 2026', []);
+  assert.equal(noExtras.includes('Autogol'), false);
+  assert.equal(noExtras.includes('Classifica'), false);
+  assert.ok(noExtras.includes('Squadra A: A (2), B'));
+});
+
+// ─── Pronostici ───────────────────────────────────────────────────────────────
+// "forte" vince sempre 2-0 contro "debole", con comparse diverse ogni volta.
+const predGame = (n, teamA, teamB, gd) => {
+  const stats = {};
+  teamA.forEach((p, i) => { stats[p] = stat('A', gd > 0 ? 'W' : gd < 0 ? 'L' : 'D', teamA.length, { goals: i === 0 && gd > 0 ? gd : 0 }); });
+  teamB.forEach((p, i) => { stats[p] = stat('B', gd < 0 ? 'W' : gd > 0 ? 'L' : 'D', teamB.length, { goals: i === 0 && gd < 0 ? -gd : 0 }); });
+  return { id: 'q' + n, date: `2026-06-${String(n).padStart(2, '0')}`, season: 2026, stats };
+};
+const predHistory = [1, 2, 3, 4].map(n => predGame(n, ['forte'], ['debole'], 2));
+
+test('predictionLog: usa solo le partite precedenti', () => {
+  // 5ª partita: forte in squadra B, quindi il pronostico è negativo (favorita la B).
+  const win  = predictionLog([...predHistory, predGame(5, ['debole'], ['forte'], -3)], 4);
+  const lose = predictionLog([...predHistory, predGame(5, ['debole'], ['forte'], 3)], 4);
+  assert.equal(win.length, 1);
+  assert.ok(win[0].predicted < 0);
+  assert.equal(win[0].predicted, lose[0].predicted); // il risultato della partita non influenza il suo pronostico
+  assert.deepEqual([win[0].actual, win[0].hit], [-3, true]);
+  assert.deepEqual([lose[0].actual, lose[0].hit], [3, false]);
+});
+
+test('predictionLog: pareggi e partite senza dati non sono né azzeccate né sbagliate', () => {
+  const draw = predictionLog([...predHistory, predGame(5, ['forte'], ['debole'], 0)], 4);
+  assert.equal(draw[0].hit, null);
+  const unknown = predictionLog([...predHistory, predGame(5, ['nuovo1'], ['nuovo2'], 1)], 4);
+  assert.equal(unknown[0].predicted, 0);
+  assert.equal(unknown[0].hit, null);
+  assert.deepEqual(predictionLog(predHistory, 10), []); // troppo poche partite
+});
+
+test('predictionSummary e pagella sui dati reali', () => {
+  assert.deepEqual(predictionSummary([{ hit: true }, { hit: true }, { hit: false }, { hit: null }]), { hits: 2, misses: 1, decided: 3, undecided: 1 });
+  const log = predictionLog(real.matches);
+  assert.equal(log.length, real.matches.length - 10);
+  const sum = predictionSummary(log);
+  assert.equal(sum.decided + sum.undecided, log.length);
+  log.forEach(x => assert.ok(Number.isFinite(x.predicted)));
+});
+
 // ─── Profili ──────────────────────────────────────────────────────────────────
 test('playerMatchLog: una riga per partita in ordine di data', () => {
   const log = playerMatchLog('a', matches);
   assert.deepEqual(log.map(r => r.date), ['2025-12-01', '2026-01-10', '2026-01-17']);
   assert.equal(log[1].points, matchPoints(m1.stats.a));
+  assert.deepEqual(log.map(r => r.mvp), [false, true, false]);
 });
 
 test('calcPlayFrequency: insieme, contro e presenze comuni', () => {
@@ -211,6 +350,10 @@ test('calcPlayFrequency: insieme, contro e presenze comuni', () => {
   assert.equal(played, 3);
   const by = Object.fromEntries(rows.map(r => [r.id, r]));
   assert.deepEqual([by.b.together, by.b.against, by.b.shared], [1, 1, 2]);
+  // a vince m1 (con b), pareggia m2 (contro b), perde m3 (contro e)
+  assert.deepEqual([by.b.togetherWins, by.b.againstWins], [1, 0]);
+  assert.deepEqual([by.c.togetherWins, by.c.againstWins], [0, 1]);
+  assert.deepEqual([by.e.togetherWins, by.e.againstWins], [0, 0]);
   assert.deepEqual([by.c.together, by.c.against, by.c.shared], [1, 1, 2]);
   assert.deepEqual([by.d.together, by.d.against, by.d.shared], [0, 2, 2]);
   assert.deepEqual([by.e.together, by.e.against, by.e.shared], [0, 1, 1]);

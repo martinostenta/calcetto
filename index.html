@@ -167,6 +167,18 @@
     th.sortable { cursor: pointer; user-select: none; }
     th.sortable:hover { color: var(--text); }
     th.sorted { color: var(--green); }
+    /* Forma (ultime partite) e variazione di posizione in classifica */
+    .form-dots { display: inline-flex; gap: 3px; vertical-align: middle; }
+    .form-dots span { width: 8px; height: 8px; border-radius: 50%; }
+    .form-W { background: var(--green); }
+    .form-D { background: var(--text-muted); }
+    .form-L { background: var(--red); }
+    .rank-up, .rank-down { margin-left: 6px; font-size: 0.62rem; font-weight: 700; }
+    .rank-up { color: var(--green); }
+    .rank-down { color: var(--red); }
+    .freq-sub { display: block; font-size: 0.66rem; color: var(--text-muted); line-height: 1.3; }
+    .freq-sub.good { color: var(--green); }
+    .freq-sub.bad { color: var(--red); }
 
     /* ── Avvisi, giocatori inattivi, pulsanti-link ── */
     .banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 13px; margin-bottom: 12px; border-radius: var(--radius); border: 1px solid var(--border-light); background: var(--surface-up); font-size: 0.8rem; color: var(--text-dim); }
@@ -228,6 +240,7 @@
 
   <!-- CLASSIFICA -->
   <section id="classifica" class="section active">
+    <div id="classificaBanner"></div>
     <div class="toolbar">
       <label id="seasonPickerWrap" style="display:none">Stagione
         <select id="seasonPicker" onchange="setViewSeason(this.value)"></select>
@@ -366,6 +379,7 @@
       </div>
     </div>
     <div id="balanceResults"></div>
+    <div id="balanceTrack"></div>
   </section>
 
   <!-- GIOCATORI -->
@@ -420,6 +434,7 @@ const VIEW = {
   profileSeason: null,   // null = tutte le stagioni
   sort: { standings: { key: 'points', dir: -1 }, mates: { key: 'played', dir: -1 } },
   showInactive: { partita: false, bilancia: false },
+  savedMatchId: null,    // partita appena salvata, per offrire il riepilogo da copiare
 };
 
 function loadData() { return _data; }
@@ -592,6 +607,7 @@ function _setAdminUI() {
 function showTab(tab, opts = {}) {
   if (ADMIN_TABS.includes(tab) && !isAdmin()) tab = 'classifica';
   VIEW.tab = tab;
+  if (tab !== 'classifica') VIEW.savedMatchId = null;
   document.querySelectorAll('.section').forEach(el => el.classList.toggle('active', el.id === tab));
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   if (tab === 'classifica') renderStandings();
@@ -603,11 +619,43 @@ function showTab(tab, opts = {}) {
 }
 
 // ─── CLASSIFICA ───────────────────────────────────────────────────────────────
+// Colonne della tabella classifica.
+//   only: 'standings' = solo nella classifica generale, non nel rendimento dei compagni
+//   sortable: false   = intestazione non cliccabile
 const STANDING_COLS = [
-  ['name', 'Giocatore'], ['points', 'Punti'], ['goals', 'G'], ['assists', 'A'], ['conceded', '-G'], ['ownGoals', 'O'],
-  ['played', 'PG'], ['wins', 'W'], ['draws', 'D'], ['losses', 'L'],
-  ['avgPoints', 'Media P'], ['avgGoals', 'Media G'], ['avgAssists', 'Media A'], ['avgConceded', 'Media G-'], ['winPct', '% Vitt'],
+  { key: 'name',        label: 'Giocatore' },
+  { key: 'points',      label: 'Punti',    cls: 'pts', cell: s => Math.round(s.points) },
+  { key: 'form',        label: 'Forma',    only: 'standings', sortable: false, cell: s => formDots(s.form) },
+  { key: 'goals',       label: 'G',        cell: s => s.goals },
+  { key: 'assists',     label: 'A',        cell: s => s.assists },
+  { key: 'conceded',    label: '-G',       cell: s => s.conceded },
+  { key: 'ownGoals',    label: 'O',        cell: s => s.ownGoals },
+  { key: 'mvps',        label: 'MVP',      only: 'standings', cell: s => s.mvps },
+  { key: 'played',      label: 'PG',       cell: s => s.played },
+  { key: 'wins',        label: 'W',        cell: s => s.wins },
+  { key: 'draws',       label: 'D',        cell: s => s.draws },
+  { key: 'losses',      label: 'L',        cell: s => s.losses },
+  { key: 'avgPoints',   label: 'Media P',  cell: s => fmt2(s.points / s.played) },
+  { key: 'avgGoals',    label: 'Media G',  cell: s => fmt2(s.goals / s.played) },
+  { key: 'avgAssists',  label: 'Media A',  cell: s => fmt2(s.assists / s.played) },
+  { key: 'avgConceded', label: 'Media G-', cell: s => fmt2(s.conceded / s.played) },
+  { key: 'winPct',      label: '% Vitt',   cell: s => Math.round(s.wins / s.played * 100) + '%' },
 ];
+
+const FORM_LABEL = { W: 'Vittoria', D: 'Pareggio', L: 'Sconfitta' };
+
+// Ultime partite come pallini colorati, la più recente a destra.
+function formDots(form) {
+  return `<span class="form-dots">${form.map(r => `<span class="form-${r}" title="${FORM_LABEL[r] || ''}"></span>`).join('')}</span>`;
+}
+
+function rankDeltaHtml(delta) {
+  if (!delta) return '';
+  const n = Math.abs(delta);
+  return delta > 0
+    ? `<span class="rank-up" title="Salito di ${n} con l'ultima partita">▲${n}</span>`
+    : `<span class="rank-down" title="Sceso di ${n} con l'ultima partita">▼${n}</span>`;
+}
 
 function viewSeason() { return VIEW.season == null ? loadData().season : VIEW.season; }
 
@@ -625,27 +673,22 @@ function visibleStandings() {
 // Tabella con le metriche della classifica e intestazioni cliccabili per ordinare.
 // Usata dalla classifica ('standings') e dal rendimento dei compagni ('mates').
 // `rows` deve essere già ordinato secondo VIEW.sort[tableKey].
-function standingsTableHtml(rows, tableKey, firstColLabel) {
+// `deltas` (facoltativo): variazioni di posizione da mostrare accanto al nome.
+function standingsTableHtml(rows, tableKey, firstColLabel, deltas) {
   const sort = VIEW.sort[tableKey];
-  const medals = tableKey === 'standings' && sort.key === 'points' && sort.dir === -1;
-  const head = STANDING_COLS.map(([key, label], i) => {
-    const active = sort.key === key;
+  // Medaglie e variazioni di posizione hanno senso solo nell'ordine per punti.
+  const ranked = tableKey === 'standings' && sort.key === 'points' && sort.dir === -1;
+  const cols = STANDING_COLS.filter(c => !c.only || c.only === tableKey);
+  const head = cols.map((c, i) => {
+    const label = i === 0 ? firstColLabel : c.label;
+    if (c.sortable === false) return `<th>${label}</th>`;
+    const active = sort.key === c.key;
     const arrow = active ? (sort.dir === -1 ? ' ▾' : ' ▴') : '';
-    return `<th class="sortable${active ? ' sorted' : ''}" title="Ordina" onclick="setSort('${tableKey}','${key}')">${i === 0 ? firstColLabel : label}${arrow}</th>`;
+    return `<th class="sortable${active ? ' sorted' : ''}" title="Ordina" onclick="setSort('${tableKey}','${c.key}')">${label}${arrow}</th>`;
   }).join('');
   const body = rows.map((s, i) => {
-    const pg = s.played;
-    return `<tr>
-      <td>${medals && i < 3 ? MEDALS[i] + ' ' : ''}${s.name}</td>
-      <td class="pts">${Math.round(s.points)}</td>
-      <td>${s.goals}</td><td>${s.assists}</td><td>${s.conceded}</td><td>${s.ownGoals}</td>
-      <td>${pg}</td><td>${s.wins}</td><td>${s.draws}</td><td>${s.losses}</td>
-      <td>${fmt2(s.points / pg)}</td>
-      <td>${fmt2(s.goals / pg)}</td>
-      <td>${fmt2(s.assists / pg)}</td>
-      <td>${fmt2(s.conceded / pg)}</td>
-      <td>${Math.round(s.wins / pg * 100)}%</td>
-    </tr>`;
+    const name = `${ranked && i < 3 ? MEDALS[i] + ' ' : ''}${s.name}${ranked && deltas ? rankDeltaHtml(deltas[s.id]) : ''}`;
+    return `<tr><td>${name}</td>${cols.slice(1).map(c => `<td${c.cls ? ` class="${c.cls}"` : ''}>${c.cell(s)}</td>`).join('')}</tr>`;
   }).join('');
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
@@ -666,8 +709,9 @@ function seasonOptionsHtml(seasons, selected, current) {
 }
 
 function renderStandings() {
-  const { matches, season } = loadData();
+  const { players, matches, season } = loadData();
   $('seasonBadge').textContent = season;
+  renderSavedBanner();
 
   const seasons = seasonList(matches, season);
   $('seasonPickerWrap').style.display = seasons.length > 1 ? '' : 'none';
@@ -678,13 +722,45 @@ function renderStandings() {
   const box = $('standingsTable');
   if (!total)            box.innerHTML = `<p class="empty-note">Nessuna partita nella stagione ${shown}: inizia a registrare!</p>`;
   else if (!rows.length) box.innerHTML = `<p class="empty-note">Nessun giocatore con almeno ${VIEW.minPlayed} presenze.</p>`;
-  else                   box.innerHTML = standingsTableHtml(rows, 'standings', 'Giocatore');
+  else                   box.innerHTML = standingsTableHtml(rows, 'standings', 'Giocatore', rankChanges(players, matches, shown));
 
   const hidden = total - rows.length;
-  $('standingsNote').textContent = hidden > 0
-    ? `${hidden} giocator${hidden === 1 ? 'e nascosto' : 'i nascosti'} dal filtro presenze.`
-    : '';
+  $('standingsNote').textContent = !rows.length ? '' :
+    'Forma: ultime 5 partite, la più recente a destra. ▲▼: posizioni guadagnate o perse con l\'ultima partita.' +
+    (hidden > 0 ? ` ${hidden} giocator${hidden === 1 ? 'e nascosto' : 'i nascosti'} dal filtro presenze.` : '');
   renderProgressionChart();
+}
+
+// Dopo il salvataggio di una partita: conferma e riepilogo pronto da copiare.
+function renderSavedBanner() {
+  const m = VIEW.savedMatchId && loadData().matches.find(x => x.id === VIEW.savedMatchId);
+  $('classificaBanner').innerHTML = m ? `<div class="banner"><span>Partita salvata ✓</span>
+    <span style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn btn-secondary btn-sm" onclick="copyMatchRecap('${m.id}')">📋 Copia riepilogo per la chat</button>
+      <button class="btn btn-secondary btn-sm" title="Chiudi" onclick="dismissSavedBanner()">✕</button>
+    </span></div>` : '';
+}
+
+function dismissSavedBanner() { VIEW.savedMatchId = null; renderSavedBanner(); }
+
+async function copyText(text, okMessage) {
+  try {
+    await navigator.clipboard.writeText(text);
+    _flash(okMessage);
+  } catch {
+    prompt('Copia il testo qui sotto:', text); // browser senza accesso agli appunti
+  }
+}
+
+// Riepilogo testuale di una partita, con i primi tre della classifica a quella data.
+function copyMatchRecap(id) {
+  const { players, matches } = loadData();
+  const m = matches.find(x => x.id === id);
+  if (!m) return;
+  const untilThen = matches.filter(x => x.season === m.season && x.date <= m.date);
+  const top = calculateStandings(players, untilThen, m.season).slice(0, 3);
+  const text = matchRecapText(m, players, fmtDate(m.date, { day: 'numeric', month: 'long', year: 'numeric' }), top);
+  return copyText(text, 'Riepilogo copiato ✓');
 }
 
 // ─── PROGRESSION CHART ───────────────────────────────────────────────────────
@@ -1046,6 +1122,7 @@ async function saveMatch() {
       !confirm(`Esiste già una partita con data ${CM.date}. Salvare comunque?`)) return;
 
   const editId = CM.editId;
+  const newId = uid();
   const match = { date: CM.date, stats: buildMatchStats(CM.teamA, CM.teamB, CM.goals), actions: CM.goals };
   const btn = $('saveMatchBtn');
   btn.disabled = true;
@@ -1055,7 +1132,7 @@ async function saveMatch() {
       if (!m) return false;
       Object.assign(m, match);
     } else {
-      d.matches.push({ id: uid(), type: 'imported', season: d.season, ...match });
+      d.matches.push({ id: newId, type: 'imported', season: d.season, ...match });
     }
   });
   btn.disabled = false;
@@ -1063,9 +1140,15 @@ async function saveMatch() {
 
   clearDraft();
   CM = null;
-  if (!editId) VIEW.season = null; // la classifica torna sulla stagione in corso, dove è finita la partita
-  alert(editId ? 'Partita aggiornata ✓' : 'Partita salvata ✓');
-  showTab(editId ? 'storico' : 'classifica');
+  if (editId) {
+    alert('Partita aggiornata ✓');
+    showTab('storico');
+  } else {
+    VIEW.season = null; // la classifica torna sulla stagione in corso, dove è finita la partita
+    showTab('classifica');
+    VIEW.savedMatchId = newId; // la conferma compare in classifica, con il riepilogo da copiare
+    renderSavedBanner();
+  }
 }
 
 // ─── STORICO ─────────────────────────────────────────────────────────────────
@@ -1086,6 +1169,26 @@ function matchAdminButtons(m) {
   const canDelete = !m.id.startsWith('imported_');
   return (canDelete ? btn(7, 'Elimina partita', `deleteMatch('${m.id}')`, '✕') : '') +
          (isMatchEditable(m) ? btn(canDelete ? 30 : 7, 'Modifica partita', `editMatch('${m.id}')`, '✎') : '');
+}
+
+// Pulsanti di condivisione sulla card: immagine e riepilogo testuale.
+function matchShareButtons(m) {
+  const btn = (left, title, onclick, label) =>
+    `<button title="${title}" onclick="${onclick}" style="position:absolute;top:7px;left:${left}px;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);background:var(--surface-up);color:var(--text-dim);cursor:pointer;font-size:0.6rem;padding:0;display:flex;align-items:center;justify-content:center;line-height:1">${label}</button>`;
+  return btn(7, 'Esporta immagine', `exportMatchImage('${m.id}')`, '📸') +
+         btn(30, 'Copia riepilogo per la chat', `copyMatchRecap('${m.id}')`, '📋');
+}
+
+// Pronostico che il sistema avrebbe fatto prima della partita (vedi predictionLog),
+// con l'esito: ✓ se il favorito ha vinto, ✗ se ha perso, niente se è finita pari.
+function predictionLabel(p) {
+  if (!p) return '';
+  const even = Math.abs(p.predicted) < 0.05;
+  const text = even ? 'equilibrio' : `${p.predicted > 0 ? 'A' : 'B'} +${fmt1(Math.abs(p.predicted))}`;
+  const mark = even || p.hit === null ? '' : p.hit
+    ? ' <span style="color:var(--green);font-weight:700">✓</span>'
+    : ' <span style="color:var(--red);font-weight:700">✗</span>';
+  return `<span style="font-size:0.62rem;color:var(--text-muted)" title="Pronostico calcolato solo sulle partite precedenti">Pronostico: ${text}${mark}</span>`;
 }
 
 function matchDateLabel(m, dateStr) {
@@ -1114,6 +1217,8 @@ function renderHistory() {
   const c = document.getElementById('historicContent');
 
   const all = [...matches].sort((a,b) => new Date(b.date)-new Date(a.date));
+  const predictions = {};
+  predictionLog(matches).forEach(x => { predictions[x.id] = x; });
   if (!all.length) { c.innerHTML = '<p style="color:#aaa;text-align:center;padding:28px">Nessuna partita.</p>'; return; }
 
   const seasons = [...new Set(all.map(m => m.season))].sort((a,b) => b-a);
@@ -1123,7 +1228,8 @@ function renderHistory() {
 
     // ── Statistiche di stagione (solo chi ha abbastanza presenze: vedi seasonHighlights) ──
     const hl = seasonHighlights(players, sm);
-    const topGoal = hl.byGoals[0], topAssist = hl.byAssists[0], topKeeper = hl.byKeeper[0];
+    const topGoal = hl.byGoals[0], topAssist = hl.byAssists[0], topMvp = hl.byMvp[0];
+    const tiedMvp = hl.byMvp.filter(p => p.mvps === (topMvp ? topMvp.mvps : -1)).slice(1);
     const tiedGoal = hl.byGoals[1] && hl.byGoals[1].goals === topGoal.goals ? hl.byGoals[1] : null;
     const maxDate = hl.wildest ? fmtDate(hl.wildest.match.date, { day: 'numeric', month: 'short' }) : '';
 
@@ -1147,11 +1253,11 @@ function renderHistory() {
           <span class="sc-value">${topAssist.name}</span>
           <span class="sc-sub">${topAssist.assists} assist</span>
         </div>` : ''}
-        ${topKeeper ? `<div class="stat-card">
-          <span class="sc-label">Miglior portiere</span>
-          <span class="sc-icon">🧤</span>
-          <span class="sc-value">${topKeeper.name}</span>
-          <span class="sc-sub">${topKeeper.conceded} subiti in ${nMatches(topKeeper.played)}</span>
+        ${topMvp ? `<div class="stat-card">
+          <span class="sc-label">MVP della stagione</span>
+          <span class="sc-icon">⭐</span>
+          <span class="sc-value">${topMvp.name}</span>
+          <span class="sc-sub">${topMvp.mvps} volt${topMvp.mvps === 1 ? 'a' : 'e'} MVP${tiedMvp.length ? ` · ${tiedMvp.map(p => p.name).join(', ')} (pari)` : ''}</span>
         </div>` : ''}
         ${hotGroups ? `<div class="stat-card">
           <span class="sc-label">In forma 🔥</span>
@@ -1203,7 +1309,7 @@ function renderHistory() {
 
       return `<div class="match-card" style="padding:0;display:flex;flex-direction:column;position:relative">
         ${matchAdminButtons(m)}
-        <button onclick="exportMatchImage('${m.id}')" title="Esporta immagine" style="position:absolute;top:7px;left:7px;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);background:var(--surface-up);color:var(--text-dim);cursor:pointer;font-size:0.6rem;padding:0;display:flex;align-items:center;justify-content:center;line-height:1">📸</button>
+        ${matchShareButtons(m)}
         <div style="display:flex;flex-direction:column;align-items:center;padding:12px 0 8px;gap:4px">
           <div style="display:inline-flex;align-items:center;gap:10px;background:var(--surface-up);border:1px solid var(--border);border-radius:20px;padding:5px 16px">
             <span style="font-family:'Archivo Black',sans-serif;font-size:1.15rem;color:${winner==='A'?'var(--green)':'var(--text-dim)'}">${sA}</span>
@@ -1211,6 +1317,7 @@ function renderHistory() {
             <span style="font-family:'Archivo Black',sans-serif;font-size:1.15rem;color:${winner==='B'?'var(--green)':'var(--text-dim)'}">${sB}</span>
           </div>
           ${matchDateLabel(m, dateStr)}
+          ${predictionLabel(predictions[m.id])}
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border);gap:1px;background:var(--border);flex:1">
           ${teamCol(statsA, 'A')}
@@ -1221,7 +1328,10 @@ function renderHistory() {
     }).join('');
 
     return `<div style="margin-bottom:24px">
-      <p style="font-family:'Archivo Black',sans-serif;color:var(--green);margin-bottom:12px;font-size:0.92rem;letter-spacing:.3px">🏆 Stagione ${sy} <span style="font-family:'DM Sans',sans-serif;font-weight:400;color:var(--text-muted);font-size:0.8rem">· ${nMatches(sm.length)}</span></p>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <p style="font-family:'Archivo Black',sans-serif;color:var(--green);font-size:0.92rem;letter-spacing:.3px">🏆 Stagione ${sy} <span style="font-family:'DM Sans',sans-serif;font-weight:400;color:var(--text-muted);font-size:0.8rem">· ${nMatches(sm.length)}</span></p>
+        <button class="btn btn-secondary btn-sm" onclick="exportSeasonRecap(${sy})">📸 Riepilogo stagione</button>
+      </div>
       ${statsHtml}
       <div class="mgrid">${cards}</div>
     </div>`;
@@ -1486,6 +1596,101 @@ function exportMatchImage(matchId) {
   });
 }
 
+// Immagine condivisibile con il riepilogo della stagione (vedi seasonRecap).
+function exportSeasonRecap(season) {
+  const { players, matches } = loadData();
+  const r = seasonRecap(players, matchesOfSeason(matches, season));
+  if (!r.matches) { alert('Nessuna partita in questa stagione.'); return; }
+  const day = d => fmtDate(d, { day: 'numeric', month: 'short' });
+
+  // Riquadri: [etichetta, valore, dettaglio]. Quelli senza dati vengono saltati.
+  const tiles = [
+    r.topScorer        && ['Capocannoniere', r.topScorer.name, `${r.topScorer.goals} gol`],
+    r.topAssist        && ['Re degli assist', r.topAssist.name, `${r.topAssist.assists} assist`],
+    r.topMvp           && ['MVP della stagione', r.topMvp.name, `${r.topMvp.mvps} volt${r.topMvp.mvps === 1 ? 'a' : 'e'} MVP`],
+    r.bestAverage      && ['Miglior media punti', r.bestAverage.name, `${fmt2(r.bestAverage.points / r.bestAverage.played)} a partita`],
+    r.mostPresent      && ['Sempre presente', r.mostPresent.name, `${r.mostPresent.played} partite su ${r.matches}`],
+    r.bestPair         && ['Coppia più vincente', r.bestPair.names.join(' + '), `${r.bestPair.wins} vittorie su ${r.bestPair.together} insieme`],
+    r.longestWinStreak && ['Serie di vittorie', r.longestWinStreak.name, `${r.longestWinStreak.length} di fila`],
+    r.bestGame         && ['Record in una partita', r.bestGame.name, `${r.bestGame.goals} gol · ${day(r.bestGame.date)}`],
+    r.wildest          && ['Partita pazza', `${r.wildest.sA} – ${r.wildest.sB}`, `${r.wildest.goals} gol · ${day(r.wildest.match.date)}`],
+  ].filter(Boolean);
+
+  const W = 640, PAD = 24, HEADER_H = 104, PODIUM_ROW = 46, GAP = 10, TILE_H = 78, FOOTER_H = 40;
+  const tileW = (W - PAD * 2 - GAP) / 2;
+  const tileRows = Math.ceil(tiles.length / 2);
+  const podiumH = 30 + r.podium.length * PODIUM_ROW + 14;
+  const H = HEADER_H + podiumH + tileRows * (TILE_H + GAP) + FOOTER_H;
+  const SANS = 'DM Sans,Arial,sans-serif';
+
+  const cv = $('exportCanvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#0f1410'; ctx.fillRect(0, 0, W, H);
+
+  // Intestazione
+  ctx.fillStyle = '#142018'; ctx.fillRect(0, 0, W, HEADER_H);
+  ctx.fillStyle = '#22633a'; ctx.fillRect(0, HEADER_H - 2, W, 2);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#4ade80'; ctx.font = `28px 'Archivo Black',${SANS}`;
+  ctx.fillText(`Calcetto ${season}`, PAD, 46);
+  ctx.fillStyle = '#e8ede9'; ctx.font = `bold 14px ${SANS}`;
+  ctx.fillText('Riepilogo della stagione', PAD, 70);
+  ctx.fillStyle = '#8a9a8d'; ctx.font = `12px ${SANS}`;
+  ctx.fillText(`${nMatches(r.matches)} · ${r.players} giocatori · ${r.goals} gol`, PAD, 90);
+
+  // Podio
+  let y = HEADER_H + 26;
+  ctx.fillStyle = '#566058'; ctx.font = `bold 10px ${SANS}`;
+  ctx.fillText('PODIO', PAD, y);
+  y += 10;
+  r.podium.forEach((p, i) => {
+    ctx.fillStyle = i === 0 ? '#2a2a14' : '#1a1f1b';
+    ctx.fillRect(PAD, y, W - PAD * 2, PODIUM_ROW - 6);
+    const mid = y + (PODIUM_ROW - 6) / 2;
+    ctx.textAlign = 'left';
+    ctx.font = `20px ${SANS}`; ctx.fillStyle = '#e8ede9';
+    ctx.fillText(MEDALS[i], PAD + 10, mid + 7);
+    ctx.font = `bold ${i === 0 ? 18 : 15}px ${SANS}`; ctx.fillStyle = i === 0 ? '#fbbf24' : '#e8ede9';
+    ctx.fillText(p.name, PAD + 46, mid + 6);
+    ctx.textAlign = 'right';
+    ctx.font = `bold 16px ${SANS}`; ctx.fillStyle = '#4ade80';
+    ctx.fillText(`${Math.round(p.points)} pt`, W - PAD - 12, mid + 1);
+    ctx.font = `10px ${SANS}`; ctx.fillStyle = '#8a9a8d';
+    ctx.fillText(`${nMatches(p.played)} · ${p.wins} vinte`, W - PAD - 12, mid + 15);
+    y += PODIUM_ROW;
+  });
+  y += 8;
+
+  // Riquadri dei premi
+  ctx.textAlign = 'left';
+  tiles.forEach(([label, value, detail], i) => {
+    const x = PAD + (i % 2) * (tileW + GAP);
+    const ty = y + Math.floor(i / 2) * (TILE_H + GAP);
+    ctx.fillStyle = '#1a1f1b'; ctx.fillRect(x, ty, tileW, TILE_H);
+    ctx.fillStyle = '#566058'; ctx.font = `bold 10px ${SANS}`;
+    ctx.fillText(label.toUpperCase(), x + 12, ty + 20);
+    ctx.fillStyle = '#e8ede9'; ctx.font = `bold 17px ${SANS}`;
+    let shown = value;
+    while (ctx.measureText(shown).width > tileW - 24 && shown.length > 4) shown = shown.slice(0, -2);
+    ctx.fillText(shown === value ? value : shown + '…', x + 12, ty + 45);
+    ctx.fillStyle = '#8a9a8d'; ctx.font = `12px ${SANS}`;
+    ctx.fillText(detail, x + 12, ty + 64);
+  });
+
+  // Nota in fondo
+  ctx.fillStyle = '#566058'; ctx.font = `10px ${SANS}`; ctx.textAlign = 'center';
+  ctx.fillText(`Premi individuali tra chi ha almeno il ${r.minSharePct}% delle presenze (${nMatches(r.minPlayed)})`, W / 2, H - 16);
+
+  cv.toBlob(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `riepilogo_stagione_${season}.png`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+}
+
 // ─── PROFILI ──────────────────────────────────────────────────────────────────
 function setProfileSeason(value) { VIEW.profileSeason = value === '' ? null : Number(value); renderProfiles(); }
 
@@ -1537,6 +1742,7 @@ function renderProfiles(selectedPid) {
   const avgPtsW = avgPts(log.filter(r => r.result === 'W'));
   const avgPtsL = avgPts(log.filter(r => r.result === 'L'));
   const hatTricks = log.filter(r => r.goals >= 3).length;
+  const mvpCount = log.filter(r => r.mvp).length;
 
   const prof = calcPlayerProfile(pid, scoped, players);
 
@@ -1577,10 +1783,16 @@ function renderProfiles(selectedPid) {
   // venite distribuiti quando ci siete tutti e due, senza dipendere da chi viene più spesso.
   // Il Totale è in % sulle partite del titolare del profilo: dice quanto spesso vi incrociate.
   const freq = calcPlayFrequency(pid, scoped, players);
-  const freqCell = (n, base, withBar) => {
+  // `wins` (facoltativo): quante di quelle n partite ha vinto il titolare del profilo.
+  const freqCell = (n, base, withBar, wins) => {
     const pct = base ? Math.round(n / base * 100) : 0;
     const bar = withBar ? `<span class="freq-bar"><span style="width:${pct}%"></span></span>` : '';
-    return `<td>${bar}<strong class="freq-n">${n}</strong><span class="freq-pct">${pct}%</span></td>`;
+    let winLine = '';
+    if (wins != null && n > 0) {
+      const winPct = Math.round(wins / n * 100);
+      winLine = `<span class="freq-sub${winPct >= 60 ? ' good' : winPct <= 40 ? ' bad' : ''}">vinte ${winPct}%</span>`;
+    }
+    return `<td>${bar}<strong class="freq-n">${n}</strong><span class="freq-pct">${pct}%</span>${winLine}</td>`;
   };
   const freqTable = freq.rows.length ? `
     <div class="standings-wrap" style="margin-top:2px">
@@ -1590,8 +1802,8 @@ function renderProfiles(selectedPid) {
         </tr></thead>
         <tbody>${freq.rows.map(r => `<tr>
           <td>${r.name}</td>
-          ${freqCell(r.together, r.shared, true)}
-          ${freqCell(r.against, r.shared, false)}
+          ${freqCell(r.together, r.shared, true, r.togetherWins)}
+          ${freqCell(r.against, r.shared, false, r.againstWins)}
           ${freqCell(r.shared, freq.played, false)}
         </tr>`).join('')}</tbody>
       </table>
@@ -1609,6 +1821,7 @@ function renderProfiles(selectedPid) {
   if (avgPtsW !== null) statParts.push(`media V: ${avgPtsW} pt`);
   if (avgPtsL !== null) statParts.push(`media S: ${avgPtsL} pt`);
   if (hatTricks > 0) statParts.push(`${hatTricks} triplett${hatTricks > 1 ? 'e' : 'a'}`);
+  if (mvpCount > 0) statParts.push(`${mvpCount} volt${mvpCount > 1 ? 'e' : 'a'} MVP`);
 
   const h3 = 'font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.7px;font-weight:700';
   c.innerHTML = `
@@ -1642,7 +1855,7 @@ function renderProfiles(selectedPid) {
       </div>
 
       <h3 style="${h3};margin:16px 0 8px">Con chi giochi di più</h3>
-      <p style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px">Insieme (stessa squadra) e Contro: numero di partite e percentuale sulle partite in cui eravate presenti entrambi. Totale: partite in comune, in percentuale sulle ${played} giocate da ${p.name}.</p>
+      <p style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px">Insieme (stessa squadra) e Contro: numero di partite e percentuale sulle partite in cui eravate presenti entrambi. Sotto, quante di quelle partite ha vinto ${p.name}. Totale: partite in comune, in percentuale sulle ${played} giocate da ${p.name}.</p>
       ${freqTable}
 
       <h3 style="${h3};margin:16px 0 8px">Rendimento dei compagni</h3>
@@ -1662,6 +1875,20 @@ function initBalance() {
   BM.pool = []; BM.picks = []; BM.offset = 0;
   renderBalanceChips();
   $('balanceResults').innerHTML = '';
+  renderPredictionTrack();
+}
+
+// Pagella dei pronostici: quante volte l'indice usato per fare le squadre avrebbe
+// indicato il vincitore, usando ogni volta solo le partite precedenti.
+function renderPredictionTrack() {
+  const sum = predictionSummary(predictionLog(loadData().matches));
+  $('balanceTrack').innerHTML = sum.decided ? `
+    <div class="card" style="margin-top:12px">
+      <h2>Quanto ci prende?</h2>
+      <p style="font-size:0.8rem;color:var(--text-dim);line-height:1.6">Il pronostico ha indicato il vincitore in
+        <strong style="color:var(--text)">${sum.hits} partite su ${sum.decided}</strong> (${Math.round(sum.hits / sum.decided * 100)}%). Tirando a caso sarebbe il 50%.</p>
+      <p class="table-note">Ogni pronostico usa solo le partite giocate prima, a partire dall'undicesima.${sum.undecided ? ` ${nMatches(sum.undecided)} senza esito (pareggi) non cont${sum.undecided === 1 ? 'a' : 'ano'}.` : ''} Lo trovi partita per partita nello Storico.</p>
+    </div>` : '';
 }
 
 function renderBalanceChips() {
@@ -1766,12 +1993,7 @@ async function copyProposal(i) {
   if (!c) return;
   const name = nameLookup(loadData().players);
   const text = teamsShareText(c.teamA.map(name), c.teamB.map(name));
-  try {
-    await navigator.clipboard.writeText(text);
-    _flash('Squadre copiate ✓');
-  } catch {
-    prompt('Copia il testo qui sotto:', text); // browser senza accesso agli appunti
-  }
+  await copyText(text, 'Squadre copiate ✓');
 }
 
 // Porta le squadre della proposta nel wizard Nuova partita.
