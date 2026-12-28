@@ -7845,6 +7845,173 @@
           "keeperId": "p_9d04b657"
         }
       ]
+    },
+    {
+      "id": "my75tkr95l77ayofeev",
+      "type": "imported",
+      "season": 2026,
+      "date": "2026-12-22",
+      "stats": {
+        "mt8bzl2whq8vhd6qtv": {
+          "goals": 0,
+          "assists": 1,
+          "ownGoals": 1,
+          "conceded": 0,
+          "team": "A",
+          "result": "L",
+          "teamSize": 5
+        },
+        "p_4c7f75b6": {
+          "goals": 0,
+          "assists": 0,
+          "ownGoals": 0,
+          "conceded": 4,
+          "team": "A",
+          "result": "L",
+          "teamSize": 5
+        },
+        "mmosznt45gt1ow2veok": {
+          "goals": 0,
+          "assists": 1,
+          "ownGoals": 0,
+          "conceded": 0,
+          "team": "A",
+          "result": "L",
+          "teamSize": 5
+        },
+        "p_bfeaf011": {
+          "goals": 0,
+          "assists": 0,
+          "ownGoals": 0,
+          "conceded": 1,
+          "team": "A",
+          "result": "L",
+          "teamSize": 5
+        },
+        "p_3731e895": {
+          "goals": 2,
+          "assists": 0,
+          "ownGoals": 0,
+          "conceded": 3,
+          "team": "A",
+          "result": "L",
+          "teamSize": 5
+        },
+        "p_f90d5f13": {
+          "goals": 1,
+          "assists": 1,
+          "ownGoals": 0,
+          "conceded": 1,
+          "team": "B",
+          "result": "W",
+          "teamSize": 5
+        },
+        "p_87fc91be": {
+          "goals": 4,
+          "assists": 0,
+          "ownGoals": 0,
+          "conceded": 0,
+          "team": "B",
+          "result": "W",
+          "teamSize": 5
+        },
+        "p_f8b808e8": {
+          "goals": 0,
+          "assists": 1,
+          "ownGoals": 0,
+          "conceded": 1,
+          "team": "B",
+          "result": "W",
+          "teamSize": 5
+        },
+        "p_d4db44d6": {
+          "goals": 2,
+          "assists": 1,
+          "ownGoals": 0,
+          "conceded": 0,
+          "team": "B",
+          "result": "W",
+          "teamSize": 5
+        },
+        "p_8811b3c6": {
+          "goals": 0,
+          "assists": 2,
+          "ownGoals": 0,
+          "conceded": 0,
+          "team": "B",
+          "result": "W",
+          "teamSize": 5
+        }
+      },
+      "actions": [
+        {
+          "id": "my75qgulp7psf7icrvd",
+          "type": "goal",
+          "scorerId": "p_f90d5f13",
+          "assistId": "p_d4db44d6",
+          "keeperId": "p_bfeaf011"
+        },
+        {
+          "id": "my75qo1scqc2lmsb7ga",
+          "type": "goal",
+          "scorerId": "p_d4db44d6",
+          "keeperId": "p_3731e895"
+        },
+        {
+          "id": "my75qxuwl83uyxc8ixq",
+          "type": "goal",
+          "scorerId": "p_87fc91be",
+          "assistId": "p_f8b808e8",
+          "keeperId": "p_3731e895"
+        },
+        {
+          "id": "my75r7lkymbpfopmfdq",
+          "type": "goal",
+          "scorerId": "p_87fc91be",
+          "assistId": "p_f90d5f13",
+          "keeperId": "p_3731e895"
+        },
+        {
+          "id": "my75rdp561o8xxg4zx",
+          "type": "goal",
+          "scorerId": "p_87fc91be",
+          "keeperId": "p_4c7f75b6"
+        },
+        {
+          "id": "my75rkplfla9ni26c5m",
+          "type": "goal",
+          "scorerId": "p_d4db44d6",
+          "assistId": "p_8811b3c6",
+          "keeperId": "p_4c7f75b6"
+        },
+        {
+          "id": "my75rxa42rnud0tjjp9",
+          "type": "goal",
+          "scorerId": "p_3731e895",
+          "assistId": "mmosznt45gt1ow2veok",
+          "keeperId": "p_f90d5f13"
+        },
+        {
+          "id": "my75s68eobdg9mo6k4",
+          "type": "owngoal",
+          "scorerId": "mt8bzl2whq8vhd6qtv",
+          "keeperId": "p_4c7f75b6"
+        },
+        {
+          "id": "my75t4dtreiiy49m2r",
+          "type": "goal",
+          "scorerId": "p_87fc91be",
+          "assistId": "p_8811b3c6",
+          "keeperId": "p_4c7f75b6"
+        },
+        {
+          "id": "my75titdic7t1131swa",
+          "type": "goal",
+          "scorerId": "p_3731e895",
+          "assistId": "mt8bzl2whq8vhd6qtv",
+          "keeperId": "p_f8b808e8"
+        }
+      ]
     }
   ],
   "season": 2026
