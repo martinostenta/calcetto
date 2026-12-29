@@ -154,7 +154,11 @@
     /* ── Action buttons ── */
     .export-btn { margin-top: 12px; background: var(--green); color: #0f1410; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif; font-size: 0.86rem; font-weight: 700; transition: all .15s; }
     .export-btn:hover { background: #6ee79a; }
-    .season-btn { margin-top: 10px; margin-left: 10px; background: var(--gold-dim); color: var(--gold); border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif; font-size: 0.86rem; font-weight: 700; transition: all .15s; }
+    /* ── Toggle a pillole (stagione nel profilo) ── */
+    .seg { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+    .seg button { padding: 5px 13px; border-radius: 16px; border: 1px solid var(--border-light); background: var(--surface-up); color: var(--text-dim); font-family: 'DM Sans', sans-serif; font-size: 0.76rem; font-weight: 700; cursor: pointer; }
+    .seg button:hover { color: var(--text); }
+    .seg button.active { background: var(--green); border-color: var(--green); color: #0f1410; }
 
     /* ── Barre di controllo (stagione, filtri) ── */
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
@@ -258,7 +262,6 @@
     <div class="standings-wrap" id="standingsTable"></div>
     <p id="standingsNote" class="table-note"></p>
     <button class="export-btn" onclick="exportImage()">📸 Esporta classifica</button>
-    <button class="season-btn admin-only" onclick="newSeason()" style="display:none">🏆 Nuova Stagione</button>
     <div id="chartContainer" class="card" style="margin-top:14px;display:none">
       <div class="toolbar" style="justify-content:space-between;margin-bottom:4px">
         <h2 style="margin:0">Progressione punti</h2>
@@ -511,6 +514,7 @@ async function saveData(d, opts = {}) {
 async function applyChange(mutate, opts) {
   const draft = structuredClone(_data);
   if (mutate(draft) === false) return false;
+  draft.season = currentSeason(draft.matches, draft.season);
   const r = await saveData(draft, opts);
   if (!r.ok) alert('⚠ Modifica non salvata.\n\n' + r.error);
   return r.ok;
@@ -657,7 +661,10 @@ function rankDeltaHtml(delta) {
     : `<span class="rank-down" title="Sceso di ${n} con l'ultima partita">▼${n}</span>`;
 }
 
-function viewSeason() { return VIEW.season == null ? loadData().season : VIEW.season; }
+function viewSeason() {
+  const { matches, season } = loadData();
+  return seasonList(matches, season).includes(VIEW.season) ? VIEW.season : season;
+}
 
 // Righe della classifica così come sono a schermo: stagione scelta, filtro
 // presenze e ordinamento. La usa anche l'esportazione in immagine.
@@ -813,12 +820,19 @@ function renderProgressionChart() {
   });
 }
 
-async function newSeason() {
-  const { season } = loadData();
-  const next = season + 1;
-  if (!confirm(`Chiudere la stagione ${season} e iniziare la ${next}?\n\nLa classifica ${season} resterà consultabile dal selettore stagione, e le nuove partite conteranno per la ${next}.`)) return;
-  const ok = await applyChange(d => { d.season = next; });
-  if (ok) { VIEW.season = null; renderStandings(); }
+// Controlla la data di una partita prima di salvarla e avvisa quando la partita non
+// conta per la stagione in corso. `previousSeason`: stagione attuale della partita, se
+// se ne sta correggendo una già salvata. Restituisce false se bisogna fermarsi.
+function confirmMatchSeason(dateStr, previousSeason) {
+  const { matches, season } = loadData();
+  const err = matchDateSeasonError(dateStr, matches, season);
+  if (err) { alert(err); return false; }
+  const target = seasonOfDate(dateStr);
+  if (target === (previousSeason == null ? season : previousSeason)) return true;
+  if (target > season) {
+    return confirm(`È la prima partita del ${target}: si apre la nuova stagione.\n\nLa classifica riparte da zero e quella del ${season} resta consultabile dal selettore stagione. Continuare?`);
+  }
+  return confirm(`Con questa data la partita conta per la stagione ${target}${previousSeason == null ? `, non per quella in corso (${season})` : ` invece che per la ${previousSeason}`}. Continuare?`);
 }
 
 // ─── NUOVA PARTITA / MODIFICA PARTITA ─────────────────────────────────────────
@@ -1096,7 +1110,7 @@ function renderSummary() {
   const { sA, sB } = scoreFromActions(CM.teamA, CM.goals);
   const result = sA > sB ? 'Vince Squadra A' : sB > sA ? 'Vince Squadra B' : 'Pareggio';
   const color  = sA > sB ? 'var(--blue)' : sB > sA ? 'var(--red)' : 'var(--green)';
-  const season = CM.editId ? CM.season : loadData().season;
+  const season = seasonOfDate(CM.date);
   const teamList = ids => ids.map(id => `<p style="font-size:0.85rem;padding:2px 0">${getName(id)}</p>`).join('');
   $('saveMatchBtn').textContent = CM.editId ? '✓ Salva modifiche' : '✓ Salva Partita';
   $('summaryContent').innerHTML = `
@@ -1120,10 +1134,12 @@ async function saveMatch() {
   if (CM.editId && !matches.some(m => m.id === CM.editId)) { alert('La partita che stavi modificando non esiste più.'); return; }
   if (matches.some(m => m.date === CM.date && m.id !== CM.editId) &&
       !confirm(`Esiste già una partita con data ${CM.date}. Salvare comunque?`)) return;
+  const original = CM.editId ? matches.find(m => m.id === CM.editId) : null;
+  if (!confirmMatchSeason(CM.date, original ? original.season : null)) return;
 
   const editId = CM.editId;
   const newId = uid();
-  const match = { date: CM.date, stats: buildMatchStats(CM.teamA, CM.teamB, CM.goals), actions: CM.goals };
+  const match = { date: CM.date, season: seasonOfDate(CM.date), stats: buildMatchStats(CM.teamA, CM.teamB, CM.goals), actions: CM.goals };
   const btn = $('saveMatchBtn');
   btn.disabled = true;
   const ok = await applyChange(d => {
@@ -1132,7 +1148,7 @@ async function saveMatch() {
       if (!m) return false;
       Object.assign(m, match);
     } else {
-      d.matches.push({ id: newId, type: 'imported', season: d.season, ...match });
+      d.matches.push({ id: newId, type: 'imported', ...match });
     }
   });
   btn.disabled = false;
@@ -1144,7 +1160,7 @@ async function saveMatch() {
     alert('Partita aggiornata ✓');
     showTab('storico');
   } else {
-    VIEW.season = null; // la classifica torna sulla stagione in corso, dove è finita la partita
+    VIEW.season = match.season; // la classifica mostra la stagione in cui è finita la partita
     showTab('classifica');
     VIEW.savedMatchId = newId; // la conferma compare in classifica, con il riepilogo da copiare
     renderSavedBanner();
@@ -1359,7 +1375,9 @@ async function editMatchDate(id) {
   const newDate = prompt('Nuova data (AAAA-MM-GG):', m.date);
   if (newDate === null || newDate.trim() === m.date) return;
   if (!isValidDateString(newDate.trim())) { alert('Data non valida. Usa il formato AAAA-MM-GG, per esempio 2026-11-24.'); return; }
-  const ok = await applyChange(d => { d.matches.find(x => x.id === id).date = newDate.trim(); });
+  const date = newDate.trim();
+  if (!confirmMatchSeason(date, m.season)) return;
+  const ok = await applyChange(d => { Object.assign(d.matches.find(x => x.id === id), { date, season: seasonOfDate(date) }); });
   if (ok) renderHistory();
 }
 
@@ -1692,7 +1710,7 @@ function exportSeasonRecap(season) {
 }
 
 // ─── PROFILI ──────────────────────────────────────────────────────────────────
-function setProfileSeason(value) { VIEW.profileSeason = value === '' ? null : Number(value); renderProfiles(); }
+function setProfileSeason(season) { VIEW.profileSeason = season; renderProfiles(); } // null = sempre
 
 function renderProfiles(selectedPid) {
   const { players, matches, season } = loadData();
@@ -1703,18 +1721,14 @@ function renderProfiles(selectedPid) {
   const p = players.find(x => x.id === VIEW.profilePid) || players[0];
   const pid = p.id;
 
-  // Stagione: tutte (default) o una sola. Il selettore compare solo se ce n'è più di una.
+  // Periodo: sempre (default) o una sola stagione. Il toggle compare quando ce n'è più di una.
   const seasons = seasonList(matches, season);
+  if (!seasons.includes(VIEW.profileSeason)) VIEW.profileSeason = null; // stagione sparita nel frattempo
+  const allTime = VIEW.profileSeason == null;
   const scoped = matchesOfSeason(matches, VIEW.profileSeason);
-  const scopeLabel = VIEW.profileSeason == null ? 'tutte le stagioni' : `stagione ${VIEW.profileSeason}`;
   const seasonPicker = seasons.length > 1 ? `
-    <div class="toolbar" style="margin-bottom:12px">
-      <label>Stagione
-        <select onchange="setProfileSeason(this.value)">
-          <option value=""${VIEW.profileSeason == null ? ' selected' : ''}>Tutte</option>
-          ${seasonOptionsHtml(seasons, VIEW.profileSeason, season)}
-        </select>
-      </label>
+    <div class="seg">
+      ${[null, ...seasons].map(s => `<button class="${s === VIEW.profileSeason ? 'active' : ''}" onclick="setProfileSeason(${s})">${s == null ? 'Sempre' : s}</button>`).join('')}
     </div>` : '';
 
   const log = playerMatchLog(pid, scoped).map(r => ({ ...r, pts: Math.round(r.points) }));
@@ -1724,12 +1738,13 @@ function renderProfiles(selectedPid) {
   const totalPts = Math.round(sum('points')); // si arrotonda il totale, come in classifica
   const wins     = log.filter(r => r.result === 'W').length;
 
-  // ── Record personali ──
+  // ── Record personali ── (con più stagioni insieme la data ha bisogno dell'anno)
+  const recDate = { day: 'numeric', month: 'short', ...(allTime && seasons.length > 1 ? { year: 'numeric' } : {}) };
   const findRecord = (arr, key, dir) => {
     if (!arr.length) return null;
     const sorted = [...arr].sort((a, b) => dir === 'max' ? b[key] - a[key] : a[key] - b[key]);
     const best = sorted[0][key];
-    return { value: best, dates: sorted.filter(x => x[key] === best).map(x => fmtDate(x.date, { day: 'numeric', month: 'short' })) };
+    return { value: best, dates: sorted.filter(x => x[key] === best).map(x => fmtDate(x.date, recDate)) };
   };
   const recGoals    = findRecord(log, 'goals', 'max');
   const recAssists  = findRecord(log, 'assists', 'max');
@@ -1835,7 +1850,7 @@ function renderProfiles(selectedPid) {
     <div class="card">
       <h2 style="margin-bottom:6px">${p.name}${p.inactive ? ' <span class="tag">inattivo</span>' : ''}</h2>
       ${seasonPicker}
-      <p style="font-size:0.75rem;color:var(--text-dim);margin-bottom:16px;line-height:1.6">${statParts.join(' <span style="color:var(--text-muted)">·</span> ')}${seasons.length > 1 ? ` <span style="color:var(--text-muted)">(${scopeLabel})</span>` : ''}</p>
+      <p style="font-size:0.75rem;color:var(--text-dim);margin-bottom:16px;line-height:1.6">${statParts.join(' <span style="color:var(--text-muted)">·</span> ')}</p>
 
       <h3 style="${h3};margin-bottom:8px">Relazioni</h3>
       <div class="sgrid sgrid-4" style="margin-bottom:16px">

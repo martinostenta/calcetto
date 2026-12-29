@@ -52,6 +52,26 @@ function seasonList(matches, currentSeason) {
   return [...set].sort((a, b) => b - a);
 }
 
+// La stagione di una partita è l'anno della sua data: nessun interruttore da
+// ricordarsi a fine anno, e correggere la data sposta anche la stagione.
+function seasonOfDate(dateStr) { return Number(dateStr.slice(0, 4)); }
+
+// Stagione in corso: la più recente che ha partite. Senza partite resta `fallback`.
+// La stagione nuova si apre quindi da sola con la sua prima partita.
+function currentSeason(matches, fallback) {
+  return matches.length ? Math.max(...matches.map(m => m.season)) : fallback;
+}
+
+// Intercetta gli anni palesemente sbagliati (es. 2072 al posto di 2027): sono
+// ammesse le stagioni già presenti e quella successiva all'ultima.
+// Restituisce il messaggio d'errore, o null se la data va bene.
+function matchDateSeasonError(dateStr, matches, season) {
+  const year = seasonOfDate(dateStr);
+  const known = seasonList(matches, season);
+  const min = known[known.length - 1], max = known[0] + 1;
+  return year < min || year > max ? `L'anno ${year} non sembra corretto: sono ammesse date dal ${min} al ${max}.` : null;
+}
+
 function byDateAsc(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }
 
 // ─── CLASSIFICA ───────────────────────────────────────────────────────────────
@@ -751,6 +771,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     PT, IMPACT_RIDGE, PREV_SEASON_WEIGHT, RATING_BASE, PLAYER_NAME_MAX, STANDING_VALUE,
     matchPoints, matchScore, matchMvp, matchesOfSeason, seasonList, byDateAsc,
+    seasonOfDate, currentSeason, matchDateSeasonError,
     calculateStandings, rankChanges, sortStandings, cumulativePoints, FORM_LENGTH,
     HIGHLIGHT_MIN_SHARE_PCT, currentStreak, seasonHighlights, longestWinStreak, seasonRecap, matchRecapText,
     PREDICTION_MIN_PRIOR, predictionLog, predictionSummary,

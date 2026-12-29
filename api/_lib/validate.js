@@ -63,8 +63,10 @@ export function validateData(d) {
 }
 
 // Protezione dalle cancellazioni accidentali: dall'interfaccia si elimina una
-// partita o un giocatore alla volta e la stagione avanza di uno. Qualsiasi salto
-// più grande è quasi certamente un errore, a meno che sia un'importazione esplicita.
+// partita o un giocatore alla volta e la stagione si sposta al massimo di uno: avanti
+// con la prima partita dell'anno nuovo, indietro se quella partita viene eliminata o
+// ridatata. Qualsiasi salto più grande è quasi certamente un errore, a meno che sia
+// un'importazione esplicita.
 export function shrinkError(current, next) {
   if (next.matches.length < current.matches.length - 1) {
     return `Il salvataggio eliminerebbe ${current.matches.length - next.matches.length} partite in un colpo solo: bloccato.`;
@@ -72,7 +74,7 @@ export function shrinkError(current, next) {
   if (next.players.length < current.players.length - 1) {
     return `Il salvataggio eliminerebbe ${current.players.length - next.players.length} giocatori in un colpo solo: bloccato.`;
   }
-  if (next.season < current.season || next.season > current.season + 1) {
+  if (Math.abs(next.season - current.season) > 1) {
     return `Cambio di stagione anomalo (da ${current.season} a ${next.season}): bloccato.`;
   }
   return null;

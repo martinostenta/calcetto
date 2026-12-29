@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import core from '../calcetto-core.js';
 
 const {
-  PT, matchPoints, matchScore, matchMvp, seasonList, calculateStandings, rankChanges, sortStandings,
+  PT, matchPoints, matchScore, matchMvp, seasonList, seasonOfDate, currentSeason, matchDateSeasonError, calculateStandings, rankChanges, sortStandings,
   longestWinStreak, seasonRecap, matchRecapText, predictionLog, predictionSummary,
   cumulativePoints, currentStreak, seasonHighlights, playerMatchLog, calcPlayerProfile, calcTeammateStandings, calcPlayFrequency,
   appearanceCounts, impactRatings, solveLinearSystem, ratingFromImpact, sameTeamChance, pairHistory, combinations,
@@ -85,6 +85,37 @@ test('matchMvp: restituisce tutti i pari merito', () => {
 test('seasonList: stagioni presenti più quella corrente, dalla più recente', () => {
   assert.deepEqual(seasonList(matches, 2027), [2027, 2026, 2025]);
   assert.deepEqual(seasonList([], 2026), [2026]);
+});
+
+test('seasonOfDate e currentSeason: la stagione segue la data, senza interruttori', () => {
+  assert.equal(seasonOfDate('2026-12-29'), 2026);
+  assert.equal(seasonOfDate('2027-01-05'), 2027);
+  assert.equal(currentSeason(matches, 2030), 2026);                       // conta l'ultima stagione con partite
+  assert.equal(currentSeason([...matches, { season: 2027 }], 2026), 2027); // la prima partita apre la nuova
+  assert.equal(currentSeason([], 2026), 2026);
+});
+
+test('matchDateSeasonError: ammette le stagioni note e la successiva', () => {
+  ['2025-06-01', '2026-06-01', '2027-01-05'].forEach(d => assert.equal(matchDateSeasonError(d, matches, 2026), null));
+  assert.match(matchDateSeasonError('2072-01-05', matches, 2026), /2072/);
+  assert.match(matchDateSeasonError('2024-12-31', matches, 2026), /2025 al 2027/);
+  assert.equal(matchDateSeasonError('2026-06-01', [], 2026), null);
+});
+
+test('dati reali: la stagione di ogni partita coincide con l\'anno della data', () => {
+  real.matches.forEach(m => assert.equal(m.season, seasonOfDate(m.date), m.id));
+  assert.equal(real.season, currentSeason(real.matches, real.season));
+});
+
+test('passaggio al 2027 sui dati reali: 2026 intatto, 2027 da zero, profilo cumulato', () => {
+  const before = calculateStandings(real.players, real.matches, 2026);
+  const next = [...real.matches, { ...real.matches[real.matches.length - 1], id: 'nuova', date: '2027-01-05', season: 2027 }];
+  assert.deepEqual(calculateStandings(real.players, next, 2026), before);
+  const fresh = calculateStandings(real.players, next, 2027);
+  assert.ok(fresh.length > 0 && fresh.every(r => r.played === 1));
+  const pid = fresh[0].id;
+  assert.equal(playerMatchLog(pid, next).length, playerMatchLog(pid, real.matches).length + 1);
+  assert.ok(Object.keys(impactRatings(next, 2027)).length >= before.length); // il Team picker riparte dal 2026
 });
 
 test('calculateStandings: filtra per stagione e ordina per punti', () => {

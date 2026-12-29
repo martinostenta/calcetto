@@ -201,13 +201,14 @@ test('validateData: una partita non può citare un giocatore rimosso', () => {
   assert.match(validateData(d), /non esiste/);
 });
 
-test('shrinkError: una eliminazione alla volta e stagione che avanza di uno', () => {
+test('shrinkError: una eliminazione alla volta e stagione che si sposta al massimo di uno', () => {
   const cur = { season: 2026, players: [1, 2, 3], matches: [1, 2, 3] };
   assert.equal(shrinkError(cur, { season: 2026, players: [1, 2, 3], matches: [1, 2] }), null);
   assert.equal(shrinkError(cur, { season: 2027, players: [1, 2], matches: [1, 2, 3, 4] }), null);
   assert.ok(shrinkError(cur, { season: 2026, players: [1, 2, 3], matches: [1] }));
   assert.ok(shrinkError(cur, { season: 2026, players: [1], matches: [1, 2, 3] }));
-  assert.ok(shrinkError(cur, { season: 2025, players: [1, 2, 3], matches: [1, 2, 3] }));
+  assert.equal(shrinkError(cur, { season: 2025, players: [1, 2, 3], matches: [1, 2] }), null); // eliminata l'unica partita dell'anno nuovo
+  assert.ok(shrinkError(cur, { season: 2024, players: [1, 2, 3], matches: [1, 2, 3] }));
   assert.ok(shrinkError(cur, { season: 2028, players: [1, 2, 3], matches: [1, 2, 3] }));
 });
 
